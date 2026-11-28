@@ -9,18 +9,24 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
+import com.nimbusds.jose.jwk.source.ImmutableSecret;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import org.altair.petgyebu_backend_renewal.auth.JwtProperties;
+import org.altair.petgyebu_backend_renewal.auth.TokenIssuer;
 import org.altair.petgyebu_backend_renewal.common.ApiException;
 import org.altair.petgyebu_backend_renewal.support.MutableClock;
 import org.altair.petgyebu_backend_renewal.support.TestAuthConfig;
@@ -33,6 +39,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.testcontainers.junit.jupiter.Container;
@@ -277,6 +284,26 @@ class BudgetApiTests {
     }
 
     @Test
+    void putIgnoresOwnershipFieldsInBody() throws Exception {
+        String a = accessToken("a");
+        String b = accessToken("b");
+        putBudget(a, "2026-10", "{\"amount\":100000}").andExpect(status().isOk());
+        Long aBudgetId = jdbc.queryForObject("SELECT id FROM monthly_budgets WHERE user_id = 1", Long.class);
+
+        // B가 본문에 A의 userId·예산 행 id를 넣어도 소유자는 토큰에서만 정해진다.
+        putBudget(b, "2026-10", "{\"amount\":200000,\"userId\":1,\"user_id\":1,\"id\":" + aBudgetId + "}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.amount").value(200000))
+                .andExpect(jsonPath("$.userId").doesNotExist())
+                .andExpect(jsonPath("$.id").doesNotExist());
+
+        assertThat(jdbc.queryForList(
+                "SELECT id || ':' || user_id || ':' || budget_month::text || ':' || amount FROM monthly_budgets ORDER BY id",
+                String.class)).containsExactly(aBudgetId + ":1:2026-10-01:100000", (aBudgetId + 1) + ":2:2026-10-01:200000");
+        getBudget(a, "2026-10").andExpect(status().isOk()).andExpect(jsonPath("$.amount").value(100000));
+    }
+
+    @Test
     void concurrentPutsForSameUserAndMonthAllSucceedWithOneRow() throws Exception {
         accessToken("a");
         int threads = 10;
@@ -311,6 +338,41 @@ class BudgetApiTests {
         expectUnauthorized(mvc.perform(get("/api/v1/months/2026-10/budget")));
         expectUnauthorized(mvc.perform(put("/api/v1/months/2026-10/budget")
                 .contentType(MediaType.APPLICATION_JSON).content("{\"amount\":1000}")));
+        assertThat(budgetCount()).isZero();
+    }
+
+    @Test
+    void budgetEndpointsRejectInvalidTokens() throws Exception {
+        expectRejected("garbage");
+
+        // A(id 1)의 세션을 로그아웃한다. 토큰은 아직 만료 전이라 세션 폐기만으로 거절되어야 한다.
+        String loginBody = mvc.perform(post("/api/v1/auth/login/kakao")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"credential\":\"ok:a\"}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String loggedOut = JsonPath.read(loginBody, "$.accessToken");
+        getBudget(loggedOut, "2026-10").andExpect(status().isOk());
+        mvc.perform(post("/api/v1/auth/logout").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"refreshToken\":\"" + JsonPath.read(loginBody, "$.refreshToken") + "\"}"))
+                .andExpect(status().isNoContent());
+        expectRejected(loggedOut);
+
+        // B(id 2)의 활성 세션 sid로 다른 키(테스트 전용 임의 값)를 써서 서명한다. 같은 세션의 진짜 토큰은 통과한다.
+        String active = accessToken("b");
+        String payload = new String(Base64.getUrlDecoder().decode(active.split("\\.")[1]), StandardCharsets.UTF_8);
+        UUID sid = UUID.fromString(JsonPath.read(payload, "$.sid"));
+        long userId = Long.parseLong(JsonPath.read(payload, "$.sub"));
+        String foreign = new TokenIssuer(new NimbusJwtEncoder(new ImmutableSecret<>(
+                new JwtProperties("x".repeat(32)).secretKey())), clock).issueAccessToken(userId, sid);
+        getBudget(active, "2026-10").andExpect(status().isOk());
+        expectRejected(foreign);
+
+        // 같은 활성 토큰이 만료 1초 전까지 통과하고 만료 시각부터 거절된다.
+        clock.advance(TokenIssuer.ACCESS_TOKEN_TTL.minusSeconds(1));
+        getBudget(active, "2026-10").andExpect(status().isOk());
+        clock.advance(Duration.ofSeconds(1));
+        expectRejected(active);
+
         assertThat(budgetCount()).isZero();
     }
 
@@ -366,6 +428,12 @@ class BudgetApiTests {
                 .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
                 .andExpect(jsonPath("$.message").value("요청 본문을 읽을 수 없습니다."))
                 .andExpect(jsonPath("$.fields").doesNotExist());
+        assertThat(budgetCount()).isZero();
+    }
+
+    private void expectRejected(String token) throws Exception {
+        expectUnauthorized(getBudget(token, "2026-10"));
+        expectUnauthorized(putBudget(token, "2026-10", "{\"amount\":1000}"));
         assertThat(budgetCount()).isZero();
     }
 

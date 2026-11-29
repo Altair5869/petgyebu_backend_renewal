@@ -54,12 +54,14 @@ jobs:
             --allow-unauthenticated
             --cpu=1 --memory=1Gi --cpu-boost
             --min-instances=0 --max-instances=2
+          # deploy-cloudrun keeps surrounding double quotes as part of the value, so values are not quoted.
+          # A comma inside a value must be escaped as \, in the GitHub variable itself.
           env_vars: |
-            SPRING_DATASOURCE_URL="${{ vars.SPRING_DATASOURCE_URL }}"
+            SPRING_DATASOURCE_URL=${{ vars.SPRING_DATASOURCE_URL }}
             SPRING_DATASOURCE_USERNAME=${{ vars.SPRING_DATASOURCE_USERNAME }}
             SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE=3
             PETGYEBU_KAKAO_APP_ID=${{ vars.PETGYEBU_KAKAO_APP_ID }}
-            PETGYEBU_GOOGLE_CLIENT_IDS="${{ vars.PETGYEBU_GOOGLE_CLIENT_IDS }}"
+            PETGYEBU_GOOGLE_CLIENT_IDS=${{ vars.PETGYEBU_GOOGLE_CLIENT_IDS }}
           secrets: |
             SPRING_DATASOURCE_PASSWORD=petgyebu-db-password:latest
             PETGYEBU_JWT_SECRET=petgyebu-jwt-secret:latest

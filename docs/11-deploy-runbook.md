@@ -43,10 +43,13 @@ gcloud iam service-accounts create petgyebu-deploy  # GitHub Actions 배포용
 RUN_SA=petgyebu-run@$PROJECT_ID.iam.gserviceaccount.com
 DEPLOY_SA=petgyebu-deploy@$PROJECT_ID.iam.gserviceaccount.com
 
+# 비밀값은 서울 리전에만 복제한다(user-managed). 지정하지 않으면 자동(전 세계) 복제로 만들어진다.
 # 운영 JWT 키는 새로 만든다. 로컬 키를 재사용하지 않는다.
-openssl rand -base64 32 | tr -d '\n' | gcloud secrets create petgyebu-jwt-secret --data-file=-
+openssl rand -base64 32 | tr -d '\n' | gcloud secrets create petgyebu-jwt-secret --data-file=- \
+  --replication-policy=user-managed --locations="$REGION"
 # Supabase DB 비밀번호: 실행 후 붙여 넣고 Enter, Ctrl-D
-gcloud secrets create petgyebu-db-password --data-file=-
+gcloud secrets create petgyebu-db-password --data-file=- \
+  --replication-policy=user-managed --locations="$REGION"
 
 for s in petgyebu-jwt-secret petgyebu-db-password; do
   gcloud secrets add-iam-policy-binding "$s" \

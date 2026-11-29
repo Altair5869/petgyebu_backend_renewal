@@ -53,7 +53,7 @@ jobs:
             --service-account=${{ vars.GCP_RUNTIME_SA }}
             --allow-unauthenticated
             --cpu=1 --memory=1Gi --cpu-boost
-            --min-instances=0 --max-instances=2
+            --min-instances=1 --max-instances=2
           # deploy-cloudrun keeps surrounding double quotes as part of the value, so values are not quoted.
           # A comma inside a value must be escaped as \, in the GitHub variable itself.
           env_vars: |

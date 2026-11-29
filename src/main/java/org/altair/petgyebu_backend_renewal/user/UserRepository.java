@@ -1,5 +1,6 @@
 package org.altair.petgyebu_backend_renewal.user;
 
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.Optional;
 import java.util.UUID;
@@ -10,6 +11,15 @@ import org.springframework.data.repository.Repository;
 public interface UserRepository extends Repository<User, Long> {
 
     Optional<User> findById(Long id);
+
+    // 홈 전용. 사용자 행이 없으면 빈 값, 그 달 예산이 없으면 budgetAmount가 null이다.
+    @Query("""
+            SELECT u.pet_type, b.amount AS budget_amount
+            FROM users u
+            LEFT JOIN monthly_budgets b ON b.user_id = u.id AND b.budget_month = :month
+            WHERE u.id = :id
+            """)
+    Optional<PetAndBudget> findPetAndBudget(long id, LocalDate month);
 
     @Query("""
             INSERT INTO users (provider, provider_user_id, last_login_time)
@@ -51,15 +61,7 @@ public interface UserRepository extends Repository<User, Long> {
     @Query("UPDATE users SET pet_type = :petType WHERE id = :id")
     int updatePetType(long id, String petType);
 
-    // 탈퇴 전용. 지출·예산은 사용자 집합의 컬렉션이 아니므로 명시적으로 지운다.
-    @Modifying
-    @Query("DELETE FROM expenses WHERE user_id = :userId")
-    int deleteExpensesOf(long userId);
-
-    @Modifying
-    @Query("DELETE FROM monthly_budgets WHERE user_id = :userId")
-    int deleteMonthlyBudgetsOf(long userId);
-
+    // 탈퇴 전용. 지출·예산은 각 소유 Repository가 먼저 지운다.
     @Modifying
     @Query("DELETE FROM users WHERE id = :id")
     int deleteUser(long id);

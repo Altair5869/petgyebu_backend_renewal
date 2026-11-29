@@ -3,18 +3,21 @@
 - 갱신: 2026-10-11
 - 기준: [리뉴얼 개발 기준](00-renewal-development-guide.md), [기능명세](02-requirements-features.md), [스프린트 계획](06-sprint-plan.md)
 - 상태: 구현 범위·의존 관계를 보여주는 계획. 현재 코드의 구현 완료 표시가 아니다.
-- API 접두사: `/api/v1`; `{month}`는 `YYYY-MM`이다. **15개 동작, 11개 고유 경로, 3개 논리 테이블**이다.
+- API 접두사: `/api/v1`; `{month}`는 `YYYY-MM`이다. **20개 동작, 15개 고유 경로, 4개 논리 테이블**이다.
 
 ## 1. 기능과 구현 책임
 
 | 기능 | 스프린트 | 서버 책임 | 사용하는 데이터 |
 |---|---:|---|---|
-| `F-M01` 계정·인증 | 0 | 카카오·구글 계정 식별, 자체 토큰 발급·교체·무효화, 한 활성 로그인, 내 정보, 탈퇴 트랜잭션 | `users`; 탈퇴 시 `expenses`, `monthly_budgets` 명시적 삭제 |
+| `F-M01` 계정·인증 | 0 | 카카오·구글 계정 식별, 자체 토큰 발급·교체·무효화, 한 활성 로그인, 내 정보, 탈퇴 트랜잭션 | `users`; 탈퇴 시 `expenses`, `monthly_budgets`, `category_goals` 명시적 삭제 |
 | `F-M02` 펫 선택 | 1 | `CAT`·`DOG` 선택·변경. 별도 펫 테이블과 성장 계산 없음 | `users.pet_type` |
 | `F-M03` 수동 지출 | 1 | 생성·월별 커서 목록·단건 조회·부분 수정·삭제, 입력 검증, 사용자 소유권 확인 | `expenses` |
-| `F-M04` 월 예산 | 2 | 월별 예산 조회, 현재 월에만 설정·변경, 동시 PUT의 단일 upsert | `monthly_budgets` |
+| `F-M04` 월 예산 | 2 | 월별 예산 조회, 2000-01~현재 월 설정·변경(과거 월 정정 포함), 동시 PUT의 단일 upsert | `monthly_budgets` |
 | `F-M06` 현재 홈 | 2 | 현재 월의 지출 합계·예산 잔액·사용률·펫 상태 계산, 미설정 온보딩 오류 | `users`, `expenses`, `monthly_budgets` |
 | `F-M05` 월별 통계 | 3 | 현재·과거 월 총액·건수·카테고리 금액·건수·비중 계산. 과거 월 펫 응답 없음 | `expenses`, `monthly_budgets` |
+| `F-M08` 카테고리 목표 | 후속 | 월별 카테고리 목표 설정·변경·삭제, 목표 합 ≤ 예산(잠금 없는 입력 가드, 동시 PUT 초과는 `goalsExceedBudget`으로 표시), 사용 현황 조회, 월 지출 목록의 카테고리 필터 | `category_goals`, `expenses`, `monthly_budgets` |
+| `F-M09` 달력 보기 | 후속 | 월별 날짜별 지출 합계(도메인 객체가 `findDayAmounts` 행으로 계산), 월 지출 목록의 `date` 필터(조회 범위를 그날로 좁힘) | `expenses` |
+| `F-M07` 소비 인사이트 | 후속 | 이번 주·지난주 같은 요일 범위 카테고리 비교, 현재 월 예산 소진 예측. 펫·예산 없이도 200 | `expenses`, `monthly_budgets` |
 
 API 계층은 인증된 사용자와 입력을 확인하고, 월 집계 계층은 같은 사용자·월 범위의 DB 원본 값으로 홈과 통계를 계산한다. 특정 클래스명·패키지나 토큰·커서의 내부 인코딩은 이 문서에서 고정하지 않는다. 스키마와 인덱스는 `09-db-design.md`를 따르며, 계약이 충돌하면 `00`의 데이터 계약을 우선한다.
 
@@ -26,19 +29,24 @@ API 계층은 인증된 사용자와 입력을 확인하고, 월 집계 계층�
 | 2 | `F-M01` | POST | `/api/v1/auth/refresh` | 현재 `refreshToken` → 두 토큰 교체, `accessExpiresInSeconds` | `users` |
 | 3 | `F-M01` | POST | `/api/v1/auth/logout` | 현재 `refreshToken`으로 활성 로그인 종료 → 204 | `users` |
 | 4 | `F-M01` | GET | `/api/v1/users/me` | `id`, `provider`(`KAKAO\|GOOGLE`), `petType`(`CAT\|DOG`); 선택 전 `petType: null` | `users` |
-| 5 | `F-M01` | DELETE | `/api/v1/users/me` | 지출 → 월 예산 → 사용자 순으로 한 트랜잭션에서 탈퇴 → 204 | 3개 테이블 |
-| 6 | `F-M02` | PUT | `/api/v1/users/me/pet` | `petType: CAT\|DOG` 선택·변경 → 갱신된 내 정보. 생략·`null`·그 밖의 값(대소문자 구분)은 400 `INVALID_REQUEST`(`petType`) | `users` |
-| 7 | `F-M06` | GET | `/api/v1/home` | 현재 월의 `month`, `petType`, `petState`, `budgetAmount`, `spentAmount`, `usagePercent`, `budgetBalanceAmount` | 3개 테이블 |
+| 5 | `F-M01` | DELETE | `/api/v1/users/me` | 지출 → 월 예산 → 카테고리 목표 → 사용자 순으로 한 트랜잭션에서 탈퇴 → 204 | 4개 테이블 |
+| 6 | `F-M02` | PUT | `/api/v1/users/me/pet` | `petType: CAT\|DOG` 선택·변경 → 갱신된 내 정보. 생략·`null`·그 밖의 값(대소문자 구분)은 400 `INVALID_REQUEST`(`petType`, `CAT 또는 DOG만 허용합니다.`), 문자열이 아니면 `형식이 올바르지 않습니다.` | `users` |
+| 7 | `F-M06` | GET | `/api/v1/home` | 현재 월의 `month`, `petType`, `petState`, `budgetAmount`, `spentAmount`, `usagePercent`, `budgetBalanceAmount` | `users`, `expenses`, `monthly_budgets` |
 | 8 | `F-M04` | GET | `/api/v1/months/{month}/budget` | 해당 월 `{month, amount}`; 미설정이면 `amount: null`. 2000-01~현재 월 밖·형식 오류는 400 `month` | `monthly_budgets` |
-| 9 | `F-M04` | PUT | `/api/v1/months/{month}/budget` | **현재 월만** `{amount}`로 생성·변경 → `{month, amount}`, 항상 200. 과거·미래 월은 400 `month` | `monthly_budgets` |
-| 10 | `F-M03` | POST | `/api/v1/expenses` | `amount`, `expenseDate`, 선택 `category`·`memo` → 지출 응답, 201 | `expenses` |
-| 11 | `F-M03` | GET | `/api/v1/months/{month}/expenses` | `limit`, `cursor` → `items`, `nextCursor` | `expenses` |
+| 9 | `F-M04` | PUT | `/api/v1/months/{month}/budget` | 2000-01~현재 월을 `{amount}`로 생성·변경 → `{month, amount}`, 항상 200. 본문 `amount` 검증(1~100000000 정수)이 `month`보다 먼저다. 미래 월은 400 `month` | `monthly_budgets` |
+| 10 | `F-M03` | POST | `/api/v1/expenses` | `amount`, `expenseDate`, 선택 `category`·`memo` → 지출 응답, 201. 그 월 1,000건이면 409 `MONTHLY_EXPENSE_LIMIT_EXCEEDED` | `expenses` |
+| 11 | `F-M03` | GET | `/api/v1/months/{month}/expenses` | `limit`, `cursor`, 선택 `category`·`date` → `items`, `nextCursor` | `expenses` |
 | 12 | `F-M03` | GET | `/api/v1/expenses/{expenseId}` | 본인 지출 단건·수정 초기값 → 지출 응답 | `expenses` |
-| 13 | `F-M03` | PATCH | `/api/v1/expenses/{expenseId}` | 전달한 필드만 수정, 날짜의 월 이동 가능 → 지출 응답 | `expenses` |
+| 13 | `F-M03` | PATCH | `/api/v1/expenses/{expenseId}` | 전달한 필드만 수정, 날짜의 월 이동 가능 → 지출 응답. 옮길 월이 1,000건이면 409 `MONTHLY_EXPENSE_LIMIT_EXCEEDED` | `expenses` |
 | 14 | `F-M03` | DELETE | `/api/v1/expenses/{expenseId}` | 본인 지출 삭제 → 204 | `expenses` |
 | 15 | `F-M05` | GET | `/api/v1/months/{month}/stats` | 월별 숫자 통계와 카테고리 금액·건수·비중, 펫 필드 없음 | `expenses`, `monthly_budgets` |
+| 16 | `F-M07` | GET | `/api/v1/insights` | `today`, `weekly`(`thisWeek`, `lastWeek`, `categories`), `forecast`(`status`, `dailyAverageAmount`, `exhaustionDate`). 펫·예산 없어도 200 | `expenses`, `monthly_budgets` |
+| 17 | `F-M08` | GET | `/api/v1/months/{month}/category-goals` | `month`, `budgetAmount`, `goalTotalAmount`, `goalsExceedBudget`, `goals`(`category`, `goalAmount`, `spentAmount`, `remainingAmount`, `usagePercent`). 목표·예산 없어도 200 | `category_goals`, `expenses`, `monthly_budgets` |
+| 18 | `F-M08` | PUT | `/api/v1/months/{month}/category-goals/{category}` | `{amount}` → `{month, category, amount}`, 항상 200. 검사 순서 본문 → `month` → `category` → 예산. 예산 없음 409 `BUDGET_REQUIRED`, 합 초과 409 `CATEGORY_GOALS_EXCEED_BUDGET` | `category_goals`, `monthly_budgets` |
+| 19 | `F-M08` | DELETE | `/api/v1/months/{month}/category-goals/{category}` | 본인 목표 삭제 → 204, 없어도 204 | `category_goals` |
+| 20 | `F-M09` | GET | `/api/v1/months/{month}/daily-totals` | `month`, `days`(`date`, `spentAmount`, `expenseCount`), 지출 있는 날만 `date` 오름차순, 없으면 `[]`. 합은 통계와 같음 | `expenses` |
 
-`PUT /users/me/pet`, 지출 조회·수정, 예산 조회, 홈·통계 조회 등 본문이 있는 성공 응답은 200이다. 지출 생성은 201, 지출 삭제·로그아웃·탈퇴는 204다. 로그인·갱신의 응답 필드와 오류 계약은 `00`을 따른다.
+`PUT /users/me/pet`, 지출 조회·수정, 예산 조회·PUT, 목표 조회·PUT, 홈·통계 조회 등 본문이 있는 성공 응답은 200이다. 지출 생성은 201, 지출 삭제·목표 삭제·로그아웃·탈퇴는 204다. 로그인·갱신의 응답 필드와 오류 계약은 `00`을 따른다.
 
 ## 3. 요청·응답과 오류의 공통 계약
 
@@ -52,7 +60,7 @@ API 계층은 인증된 사용자와 입력을 확인하고, 월 집계 계층�
 
 - 지출 응답은 생성·단건 조회·수정·목록의 각 `item`에서 공통으로 `id`, `amount`, `expenseDate`, `category`, `memo`를 반환한다. `memo`가 없으면 `null`이다. DB의 생성·수정 시각은 화면 응답에 넣지 않는다.
 - 지출 금액은 1원 이상 1억 원(100,000,000) 이하의 원화 정수이며 날짜는 2000-01-01부터 `Asia/Seoul` 기준 오늘까지다. 생성에서 카테고리 생략·`null`은 `OTHER`, 메모 생략·빈칸·공백만 입력은 `null`이다. 메모는 최대 100자(코드 포인트)이며 NUL 문자는 400이다. 수정에서 생략한 필드는 유지하고 `memo: null`과 빈칸·공백만 있는 메모는 삭제한다. 금액·날짜·카테고리의 명시적 `null`은 400이다. 동일 날짜·금액·카테고리의 중복 기록은 허용한다.
-- 예산 금액은 1원 이상 1억 원(100,000,000) 이하다. 예산은 현재 월만 PUT할 수 있고 과거 월은 조회만 한다. 미래 월 예산은 저장하지 않는다. `(user_id, budget_month)`의 단일 upsert로 동시 정상 PUT도 한 행만 유지한다. 경합을 이유로 앱에 재시도용 409를 주지 않는다.
+- 예산 금액은 1원 이상 1억 원(100,000,000) 이하다. 예산은 2000-01부터 현재 월까지 PUT할 수 있다(과거 월 정정·새로 넣기 포함). 미래 월 예산은 저장하지 않고 삭제는 없다. `(user_id, budget_month)`의 단일 upsert로 동시 정상 PUT도 한 행만 유지한다. 경합을 이유로 앱에 재시도용 409를 주지 않는다.
 - 지출 목록은 날짜 DESC, ID DESC로 정렬한다. `limit` 기본값은 20, 최대 50이다. 첫 요청에는 커서가 없고 마지막은 `nextCursor: null`이다. 커서는 발급된 사용자·월에서만 유효하며 형식 오류 또는 다른 월의 커서는 400 `INVALID_CURSOR`다. 월 변경이나 지출 변경 뒤 앱은 첫 페이지부터 다시 조회한다. `limit`이 1~50 밖이거나 숫자가 아니면 보정하지 않고 400 `INVALID_REQUEST`다. `{month}`가 `YYYY-MM` 형식이 아니거나 `Asia/Seoul` 기준 미래 월 또는 2000-01 이전이면 400 `INVALID_REQUEST`다.
 
 ### 월 계산과 통계
@@ -65,7 +73,7 @@ API 계층은 인증된 사용자와 입력을 확인하고, 월 집계 계층�
 
 ### 공통 실패 응답
 
-공통 실패 응답은 `code`, `message`를 가진다. 입력 오류에는 해당 필드 정보를 더한다. 잘못된 입력·커서는 400, 미인증·무효 토큰은 401, 없거나 다른 사용자의 지출 ID는 구분 없이 404 `EXPENSE_NOT_FOUND`다. 홈의 온보딩 미완료는 위의 409 코드다. 없는 경로(인증 후)는 404 `NOT_FOUND`, 지원하지 않는 메서드는 405 `METHOD_NOT_ALLOWED`(`Allow` 헤더 포함), 지원하지 않는 Content-Type은 415 `UNSUPPORTED_MEDIA_TYPE`, 처리되지 않은 서버 오류는 500 `INTERNAL_ERROR`이며 내부 오류 내용은 응답에 넣지 않는다. 사용자 데이터 조회와 변경은 인증된 사용자 범위로 제한한다. 인증 오류 코드는 `INVALID_REQUEST`(400), `SOCIAL_LOGIN_FAILED`(401), `UNAUTHORIZED`(401), `SOCIAL_LOGIN_UNAVAILABLE`(503)이다.
+공통 실패 응답은 `code`, `message`를 가진다. 입력 오류에는 틀린 필드를 모두 `fields[]`로 더한다(필드 하나가 여러 번 나올 수 있고 순서는 보장하지 않는다). JSON 타입이 틀린 값은 그 필드의 `형식이 올바르지 않습니다.`, 읽을 수 없는 본문은 `fields` 없는 `요청 본문을 읽을 수 없습니다.`다. 본문 검증은 `month`·`category` 경로 검사·지출 존재 404·예산 존재 409보다 먼저다(`long expenseId` 경로 변수의 타입 오류는 본문보다 먼저 나온다). 잘못된 입력·커서는 400, 미인증·무효 토큰은 401, 없거나 다른 사용자의 지출 ID는 구분 없이 404 `EXPENSE_NOT_FOUND`다. 홈의 온보딩 미완료는 위의 409 코드다. 사용자별 지출 날짜의 월마다 지출은 최대 1,000건이며 넘으면 409 `MONTHLY_EXPENSE_LIMIT_EXCEEDED`다(같은 `Idempotency-Key` 재시도는 허용, 같은 월 안의 수정은 검사하지 않음). 없는 경로(인증 후)는 404 `NOT_FOUND`, 지원하지 않는 메서드는 405 `METHOD_NOT_ALLOWED`(`Allow` 헤더 포함), 지원하지 않는 Content-Type은 415 `UNSUPPORTED_MEDIA_TYPE`, 처리되지 않은 서버 오류는 500 `INTERNAL_ERROR`이며 내부 오류 내용은 응답에 넣지 않는다. 사용자 데이터 조회와 변경은 인증된 사용자 범위로 제한한다. 인증 오류 코드는 `INVALID_REQUEST`(400), `SOCIAL_LOGIN_FAILED`(401), `UNAUTHORIZED`(401), `SOCIAL_LOGIN_UNAVAILABLE`(503)이다.
 
 ## 4. 스프린트별 API 수와 데이터
 
@@ -75,6 +83,9 @@ API 계층은 인증된 사용자와 입력을 확인하고, 월 집계 계층�
 | 1 | 6 | 4 | `F-M02`, `F-M03` | `expenses` 사용·목록 인덱스 검증 |
 | 2 | 3 | 2 | `F-M04`, `F-M06` | 월 예산 upsert·유일성 검증 |
 | 3 | 1 | 1 | `F-M05` | 집계 쿼리와 날짜 범위 검증 |
-| **합계** | **15** | **11** | `F-M01`~`F-M06` | **3개 논리 테이블** |
+| 후속 | 1 | 1 | `F-M07` | 기존 인덱스로 최대 약 6주 범위 행 조회, 마이그레이션 없음 |
+| 후속 | 3 | 2 | `F-M08` | `V3`로 `category_goals`와 `UNIQUE(user_id, goal_month, category)` 추가 |
+| 후속 | 1 | 1 | `F-M09` | 기존 `findDayAmounts`와 목록 쿼리를 재사용, 마이그레이션 없음. `date`는 기존 경로의 파라미터라 고유 경로는 1개만 늘어난다 |
+| **합계** | **20** | **15** | `F-M01`~`F-M09` | **4개 논리 테이블** |
 
 스프린트 수량은 구현 계획이며 코드에 해당 API가 이미 존재한다는 뜻이 아니다. 앱 화면의 정보 순서·빈 상태·과거 월 표시 규칙은 `03-user-flow.md`를 따른다.

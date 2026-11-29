@@ -9,18 +9,24 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
+import com.nimbusds.jose.jwk.source.ImmutableSecret;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import org.altair.petgyebu_backend_renewal.auth.JwtProperties;
+import org.altair.petgyebu_backend_renewal.auth.TokenIssuer;
 import org.altair.petgyebu_backend_renewal.common.ApiException;
 import org.altair.petgyebu_backend_renewal.support.MutableClock;
 import org.altair.petgyebu_backend_renewal.support.TestAuthConfig;
@@ -33,12 +39,12 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
-import tools.jackson.databind.node.JsonNodeFactory;
 
 // TestAuthConfig.START = 2026-10-13T00:00Z = 서울 2026-10-13 09:00 → 현재 월 2026-10
 @Testcontainers
@@ -58,7 +64,7 @@ class BudgetApiTests {
 
     @BeforeEach
     void reset() {
-        jdbc.execute("TRUNCATE expenses, monthly_budgets, users RESTART IDENTITY");
+        jdbc.execute("TRUNCATE expenses, category_goals, monthly_budgets, users RESTART IDENTITY");
         clock.set(TestAuthConfig.START);
     }
 
@@ -129,10 +135,58 @@ class BudgetApiTests {
     }
 
     @Test
-    void putRejectsPastAndFutureMonth() throws Exception {
+    void putCreatesThenReplacesPastMonthBudgetInOneRow() throws Exception {
         String a = accessToken("a");
 
-        for (String month : List.of("2026-09", "2000-01", "2026-11", "2027-10")) {
+        for (String month : List.of("2026-09", "2000-01")) {
+            putBudget(a, month, "{\"amount\":300000}")
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.month").value(month))
+                    .andExpect(jsonPath("$.amount").value(300000));
+        }
+        Long septemberId = jdbc.queryForObject(
+                "SELECT id FROM monthly_budgets WHERE budget_month = DATE '2026-09-01'", Long.class);
+
+        clock.advance(Duration.ofMinutes(5));
+        putBudget(a, "2026-09", "{\"amount\":250000}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.amount").value(250000));
+
+        assertThat(jdbc.queryForList("SELECT budget_month::text || ':' || amount FROM monthly_budgets ORDER BY budget_month",
+                String.class)).containsExactly("2000-01-01:300000", "2026-09-01:250000");
+        assertThat(jdbc.queryForObject("SELECT id FROM monthly_budgets WHERE budget_month = DATE '2026-09-01'", Long.class))
+                .isEqualTo(septemberId);
+        getBudget(a, "2026-09").andExpect(status().isOk()).andExpect(jsonPath("$.amount").value(250000));
+
+        jdbc.update("INSERT INTO expenses (user_id, amount, expense_date, category) VALUES (1, 50000, DATE '2026-09-15', 'FOOD')");
+        mvc.perform(get("/api/v1/months/2026-09/stats").header("Authorization", "Bearer " + a))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.budgetAmount").value(250000))
+                .andExpect(jsonPath("$.spentAmount").value(50000))
+                .andExpect(jsonPath("$.usagePercent").value(20.0))
+                .andExpect(jsonPath("$.budgetBalanceAmount").value(200000));
+    }
+
+    @Test
+    void pastBudgetDoesNotCountAsCurrentMonthBudget() throws Exception {
+        String a = accessToken("a");
+        jdbc.update("UPDATE users SET pet_type = 'CAT' WHERE id = 1");
+        putBudget(a, "2026-09", "{\"amount\":300000}").andExpect(status().isOk());
+
+        getBudget(a, "2026-10").andExpect(status().isOk()).andExpect(jsonPath("$.amount").isEmpty());
+        mvc.perform(get("/api/v1/home").header("Authorization", "Bearer " + a))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("BUDGET_REQUIRED"));
+        mvc.perform(get("/api/v1/insights").header("Authorization", "Bearer " + a))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.forecast.status").value("NO_BUDGET"));
+        assertThat(budgetCount()).isEqualTo(1);
+    }
+
+    @Test
+    void putRejectsFutureMonth() throws Exception {
+        String a = accessToken("a");
+
+        for (String month : List.of("2026-11", "2027-10")) {
             expectInvalid(putBudget(a, month, "{\"amount\":1000}"), "month");
         }
         assertThat(budgetCount()).isZero();
@@ -164,11 +218,12 @@ class BudgetApiTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.month").value("2026-11"))
                 .andExpect(jsonPath("$.amount").value(2000));
-        expectInvalid(putBudget(a, "2026-10", "{\"amount\":3000}"), "month");
+        // 서울 기준으로 10월은 이제 과거 월이라 바로잡을 수 있다.
+        putBudget(a, "2026-10", "{\"amount\":3000}").andExpect(status().isOk());
 
         assertThat(jdbc.queryForList("SELECT budget_month::text || ':' || amount FROM monthly_budgets ORDER BY id",
-                String.class)).containsExactly("2026-10-01:1000", "2026-11-01:2000");
-        getBudget(a, "2026-10").andExpect(status().isOk()).andExpect(jsonPath("$.amount").value(1000));
+                String.class)).containsExactly("2026-10-01:3000", "2026-11-01:2000");
+        getBudget(a, "2026-10").andExpect(status().isOk()).andExpect(jsonPath("$.amount").value(3000));
     }
 
     @Test
@@ -229,6 +284,26 @@ class BudgetApiTests {
     }
 
     @Test
+    void putIgnoresOwnershipFieldsInBody() throws Exception {
+        String a = accessToken("a");
+        String b = accessToken("b");
+        putBudget(a, "2026-10", "{\"amount\":100000}").andExpect(status().isOk());
+        Long aBudgetId = jdbc.queryForObject("SELECT id FROM monthly_budgets WHERE user_id = 1", Long.class);
+
+        // B가 본문에 A의 userId·예산 행 id를 넣어도 소유자는 토큰에서만 정해진다.
+        putBudget(b, "2026-10", "{\"amount\":200000,\"userId\":1,\"user_id\":1,\"id\":" + aBudgetId + "}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.amount").value(200000))
+                .andExpect(jsonPath("$.userId").doesNotExist())
+                .andExpect(jsonPath("$.id").doesNotExist());
+
+        assertThat(jdbc.queryForList(
+                "SELECT id || ':' || user_id || ':' || budget_month::text || ':' || amount FROM monthly_budgets ORDER BY id",
+                String.class)).containsExactly(aBudgetId + ":1:2026-10-01:100000", (aBudgetId + 1) + ":2:2026-10-01:200000");
+        getBudget(a, "2026-10").andExpect(status().isOk()).andExpect(jsonPath("$.amount").value(100000));
+    }
+
+    @Test
     void concurrentPutsForSameUserAndMonthAllSucceedWithOneRow() throws Exception {
         accessToken("a");
         int threads = 10;
@@ -243,7 +318,7 @@ class BudgetApiTests {
             for (long amount : amounts) {
                 results.add(pool.submit(() -> {
                     start.await();
-                    return budgetService.put(1L, "2026-10", JsonNodeFactory.instance.objectNode().put("amount", amount));
+                    return budgetService.put(1L, "2026-10", new BudgetRequest(amount));
                 }));
             }
             start.countDown();
@@ -267,16 +342,98 @@ class BudgetApiTests {
     }
 
     @Test
+    void budgetEndpointsRejectInvalidTokens() throws Exception {
+        expectRejected("garbage");
+
+        // A(id 1)의 세션을 로그아웃한다. 토큰은 아직 만료 전이라 세션 폐기만으로 거절되어야 한다.
+        String loginBody = mvc.perform(post("/api/v1/auth/login/kakao")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"credential\":\"ok:a\"}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String loggedOut = JsonPath.read(loginBody, "$.accessToken");
+        getBudget(loggedOut, "2026-10").andExpect(status().isOk());
+        mvc.perform(post("/api/v1/auth/logout").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"refreshToken\":\"" + JsonPath.read(loginBody, "$.refreshToken") + "\"}"))
+                .andExpect(status().isNoContent());
+        expectRejected(loggedOut);
+
+        // B(id 2)의 활성 세션 sid로 다른 키(테스트 전용 임의 값)를 써서 서명한다. 같은 세션의 진짜 토큰은 통과한다.
+        String active = accessToken("b");
+        String payload = new String(Base64.getUrlDecoder().decode(active.split("\\.")[1]), StandardCharsets.UTF_8);
+        UUID sid = UUID.fromString(JsonPath.read(payload, "$.sid"));
+        long userId = Long.parseLong(JsonPath.read(payload, "$.sub"));
+        String foreign = new TokenIssuer(new NimbusJwtEncoder(new ImmutableSecret<>(
+                new JwtProperties("x".repeat(32)).secretKey())), clock).issueAccessToken(userId, sid);
+        getBudget(active, "2026-10").andExpect(status().isOk());
+        expectRejected(foreign);
+
+        // 같은 활성 토큰이 만료 1초 전까지 통과하고 만료 시각부터 거절된다.
+        clock.advance(TokenIssuer.ACCESS_TOKEN_TTL.minusSeconds(1));
+        getBudget(active, "2026-10").andExpect(status().isOk());
+        clock.advance(Duration.ofSeconds(1));
+        expectRejected(active);
+
+        assertThat(budgetCount()).isZero();
+    }
+
+    @Test
     void putAfterUserRowDeletedIsUnauthorized() throws Exception {
         accessToken("a");
         // 인증 통과 직후 동시 탈퇴로 사용자 행이 사라진 상황. HTTP는 인증에서 먼저 거절되므로 서비스를 직접 호출한다.
         jdbc.update("DELETE FROM users WHERE id = 1");
 
-        assertThatThrownBy(() -> budgetService.put(1, "2026-10", JsonNodeFactory.instance.objectNode().put("amount", 1000)))
+        assertThatThrownBy(() -> budgetService.put(1, "2026-10", new BudgetRequest(1000L)))
                 .isInstanceOfSatisfying(ApiException.class, e -> {
                     assertThat(e.status().value()).isEqualTo(401);
                     assertThat(e.code()).isEqualTo("UNAUTHORIZED");
                 });
+        assertThat(budgetCount()).isZero();
+    }
+
+    @Test
+    void putChecksBodyBeforeMonth() throws Exception {
+        String a = accessToken("a");
+        expectInvalid(putBudget(a, "2099-01", "{\"amount\":0}"), "amount");
+        expectInvalid(putBudget(a, "2026-9", "{\"amount\":0}"), "amount");
+        expectInvalid(putBudget(a, "2099-01", "{\"amount\":1000}"), "month");
+        assertThat(budgetCount()).isZero();
+    }
+
+    @Test
+    void putRejectsLooseAmounts() throws Exception {
+        String a = accessToken("a");
+        String typeError = "형식이 올바르지 않습니다.";
+        String rangeError = "1 이상 100000000 이하의 정수여야 합니다.";
+
+        for (String amount : List.of("\"5000\"", "1.5", "1.0", "1e3", "true", "\"\"", "9223372036854775808")) {
+            expectInvalid(putBudget(a, "2026-10", "{\"amount\":" + amount + "}"), "amount", typeError);
+        }
+        for (String body : List.of("{\"amount\":0}", "{\"amount\":100000001}", "{\"amount\":null}", "{}")) {
+            expectInvalid(putBudget(a, "2026-10", body), "amount", rangeError);
+        }
+        for (String body : List.of("[]", "\"x\"", "")) {
+            putBudget(a, "2026-10", body).andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                    .andExpect(jsonPath("$.message").value("요청 본문을 읽을 수 없습니다."))
+                    .andExpect(jsonPath("$.fields").doesNotExist());
+        }
+        assertThat(budgetCount()).isZero();
+    }
+
+    @Test
+    void putSyntaxErrorInsideValueIsBadRequest() throws Exception {
+        String a = accessToken("a");
+        // 값 안의 문법 오류는 필드를 가리키지 않는 일반 읽기 오류다.
+        putBudget(a, "2026-10", "{\"amount\":tru}").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.message").value("요청 본문을 읽을 수 없습니다."))
+                .andExpect(jsonPath("$.fields").doesNotExist());
+        assertThat(budgetCount()).isZero();
+    }
+
+    private void expectRejected(String token) throws Exception {
+        expectUnauthorized(getBudget(token, "2026-10"));
+        expectUnauthorized(putBudget(token, "2026-10", "{\"amount\":1000}"));
         assertThat(budgetCount()).isZero();
     }
 
@@ -309,6 +466,11 @@ class BudgetApiTests {
     private ResultActions putBudget(String token, String month, String json) throws Exception {
         return mvc.perform(put("/api/v1/months/" + month + "/budget").header("Authorization", "Bearer " + token)
                 .contentType(MediaType.APPLICATION_JSON).content(json));
+    }
+
+    private static void expectInvalid(ResultActions result, String field, String message) throws Exception {
+        expectInvalid(result, field);
+        result.andExpect(jsonPath("$.fields[0].message").value(message));
     }
 
     private static void expectInvalid(ResultActions result, String field) throws Exception {

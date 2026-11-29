@@ -5,32 +5,24 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.YearMonth;
-import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
 import java.util.Base64;
 import java.util.List;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.regex.Pattern;
 import org.altair.petgyebu_backend_renewal.common.ApiException;
 import org.altair.petgyebu_backend_renewal.common.DbErrors;
 import org.altair.petgyebu_backend_renewal.common.Months;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-import tools.jackson.databind.JsonNode;
 
 @Service
 public class ExpenseService {
 
-    static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
     static final int DEFAULT_LIMIT = 20;
     static final int MAX_LIMIT = 50;
-    static final int MEMO_MAX_CODE_POINTS = 100;
-    static final long MAX_AMOUNT = 100_000_000;
-    static final LocalDate MIN_DATE = LocalDate.of(2000, 1, 1);
+    // 사용자별 expenseDate 월의 지출 건수 상한. 월 화면들이 그 달 행을 모두 메모리로 읽으므로 한 사용자의 비용을 묶는다.
+    static final int MONTHLY_EXPENSE_LIMIT = 1000;
 
     public record Page(List<Expense> items, String nextCursor) {
     }
@@ -46,30 +38,22 @@ public class ExpenseService {
     public record CreateResult(Expense expense, boolean created) {
     }
 
-    private static final Pattern UUID_FORMAT = Pattern.compile(
-            "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
-
-    // 생략과 명시적 null을 구분해야 하므로 본문을 JsonNode로 받아 직접 검증한다.
-    // idempotencyKey는 선택이다. 본문 검증이 키 조회보다 먼저다.
+    // request는 컨트롤러에서 검증을 마쳤다. idempotencyKey는 선택이고, 본문 검증이 키 검증·조회보다 먼저다.
     // 일부러 @Transactional을 쓰지 않는다. 키 충돌로 insert가 실패해도 다음 조회는 새 트랜잭션이다.
-    public CreateResult create(long userId, JsonNode body, String idempotencyKey) {
-        requireObject(body);
-        long amount = amount(body.get("amount"));
-        LocalDate expenseDate = expenseDate(body.get("expenseDate"));
-        JsonNode categoryNode = body.get("category");
-        Category category = categoryNode == null || categoryNode.isNull() ? Category.OTHER : category(categoryNode);
-        String memo = memo(body.get("memo"));
-        UUID key = idempotencyKey == null ? null : idempotencyKey(idempotencyKey);
+    public CreateResult create(long userId, ExpenseRequest request, String idempotencyKey) {
+        UUID key = idempotencyKey == null ? null : ExpenseFields.idempotencyKey(idempotencyKey);
         if (key != null) {
             Optional<Expense> existing = expenses.findByUserIdAndIdempotencyKey(userId, key);
             if (existing.isPresent()) {
-                return replay(existing.get(), amount, expenseDate, category, memo);
+                return replay(existing.get(), request);
             }
         }
+        LocalDate expenseDate = request.date();
+        requireMonthHasRoom(userId, expenseDate);
         OffsetDateTime now = OffsetDateTime.now(clock);
         try {
-            return new CreateResult(
-                    expenses.save(new Expense(null, userId, amount, expenseDate, category, memo, now, now, key)), true);
+            return new CreateResult(expenses.save(new Expense(null, userId, request.amount(), expenseDate,
+                    request.categoryOrDefault(), request.normalizedMemo(), now, now, key)), true);
         } catch (DataIntegrityViolationException e) {
             // 인증 직후 동시 탈퇴로 사용자 행이 사라졌다면 /users/me와 같이 401로 응답한다.
             if (DbErrors.isForeignKeyViolation(e)) {
@@ -79,7 +63,7 @@ public class ExpenseService {
             if (key != null && DbErrors.isUniqueViolation(e)) {
                 Optional<Expense> existing = expenses.findByUserIdAndIdempotencyKey(userId, key);
                 if (existing.isPresent()) {
-                    return replay(existing.get(), amount, expenseDate, category, memo);
+                    return replay(existing.get(), request);
                 }
             }
             throw e;
@@ -87,43 +71,42 @@ public class ExpenseService {
     }
 
     // 같은 키로 같은 내용이면 기존 지출, 다르면 409.
-    private static CreateResult replay(Expense existing, long amount, LocalDate expenseDate, Category category,
-            String memo) {
-        if (existing.amount() != amount || !existing.expenseDate().equals(expenseDate)
-                || existing.category() != category || !Objects.equals(existing.memo(), memo)) {
+    private static CreateResult replay(Expense existing, ExpenseRequest request) {
+        if (!existing.sameContentAs(request)) {
             throw ApiException.idempotencyKeyReused();
         }
         return new CreateResult(existing, false);
     }
 
-    // UUID.fromString은 느슨해서(하이픈 없는 짧은 값 허용) 표준 36자 형식을 직접 확인한다.
-    private static UUID idempotencyKey(String value) {
-        if (!UUID_FORMAT.matcher(value).matches()) {
-            throw ApiException.invalidRequest("Idempotency-Key", "UUID 형식이어야 합니다.");
+    // 잠금 없이 건수만 확인한다. create는 트랜잭션 밖이라 count와 insert 사이에 커넥션을 잡지 않으므로,
+    // 경계에서 동시에 처리 중인 생성 요청 수(인스턴스당 동시 요청 수 × 인스턴스 수)만큼 상한을 넘을 수 있다.
+    // 한 번 넘으면 이후 요청은 모두 거부되므로 초과는 그 순간의 동시 요청 수로 끝난다.
+    private void requireMonthHasRoom(long userId, LocalDate expenseDate) {
+        Months.Range range = Months.range(YearMonth.from(expenseDate));
+        if (expenses.countInRange(userId, range.from(), range.to()) >= MONTHLY_EXPENSE_LIMIT) {
+            throw ApiException.monthlyExpenseLimitExceeded();
         }
-        return UUID.fromString(value);
     }
 
-    @Transactional(readOnly = true)
     public Expense get(long userId, long id) {
         return expenses.findByIdAndUserId(id, userId).orElseThrow(ApiException::expenseNotFound);
     }
 
-    @Transactional
-    public Expense update(long userId, long id, JsonNode body) {
-        requireObject(body);
-        Expense current = get(userId, id);
-        Expense updated = new Expense(id, userId,
-                body.has("amount") ? amount(body.get("amount")) : current.amount(),
-                body.has("expenseDate") ? expenseDate(body.get("expenseDate")) : current.expenseDate(),
-                body.has("category") ? category(body.get("category")) : current.category(),
-                body.has("memo") ? memo(body.get("memo")) : current.memo(),
-                current.createdAt(), OffsetDateTime.now(clock), current.idempotencyKey());
-        if (expenses.update(id, userId, updated.amount(), updated.expenseDate(), updated.category().name(),
-                updated.memo(), updated.updatedAt()) == 0) {
-            throw ApiException.expenseNotFound();
+    // 보낸 열만 한 UPDATE 문장으로 바꾸고 저장된 행을 돌려준다. 행을 미리 읽어 합치지 않으므로 잠금이 필요 없다.
+    public Expense update(long userId, long id, ExpensePatch patch) {
+        LocalDate newDate = patch.newDate();
+        if (newDate != null) {
+            // 다른 월로 옮길 때만 상한을 본다(같은 월 안의 수정은 건수가 늘지 않는다).
+            // 생성과 같이 잠그지 않고 확인하므로, 그사이 다른 PATCH가 날짜를 바꾸면 상한이 근사치가 될 수 있다.
+            Expense current = get(userId, id);
+            if (!YearMonth.from(newDate).equals(YearMonth.from(current.expenseDate()))) {
+                requireMonthHasRoom(userId, newDate);
+            }
         }
-        return updated;
+        return expenses.update(id, userId, patch.amount().isPresent(), patch.amount().orElse(null),
+                        patch.expenseDate().isPresent(), newDate, patch.category().isPresent(), patch.newCategory(),
+                        patch.memo().isPresent(), patch.newMemo(), OffsetDateTime.now(clock))
+                .orElseThrow(ApiException::expenseNotFound);
     }
 
     public void delete(long userId, long id) {
@@ -132,21 +115,28 @@ public class ExpenseService {
         }
     }
 
-    @Transactional(readOnly = true)
-    public Page list(long userId, String monthText, int limit, String cursor) {
+    public Page list(long userId, String monthText, int limit, String cursor, String categoryText,
+            String dateText) {
         YearMonth month = Months.parsePastOrCurrent(monthText, clock);
         if (limit < 1 || limit > MAX_LIMIT) {
             throw ApiException.invalidRequest("limit", "1 이상 " + MAX_LIMIT + " 이하만 허용합니다.");
         }
-        LocalDate from = month.atDay(1);
-        LocalDate to = month.plusMonths(1).atDay(1);
+        Category category = categoryText == null ? null : Category.parse(categoryText);
+        LocalDate date = dateText == null ? null : parseDate(dateText, month);
+        Cursor c = cursor == null ? null : Cursor.decode(cursor, userId, month);
+        // date가 있으면 그 하루만 조회한다.
+        Months.Range range = date == null ? Months.range(month) : new Months.Range(date, date.plusDays(1));
         // 한 건 더 읽어 다음 페이지가 실제로 있는지 확인한다.
         List<Expense> rows;
-        if (cursor == null) {
-            rows = expenses.findFirstPage(userId, from, to, limit + 1);
+        if (category == null) {
+            rows = c == null
+                    ? expenses.findFirstPage(userId, range.from(), range.to(), limit + 1)
+                    : expenses.findPageAfter(userId, range.from(), range.to(), c.expenseDate(), c.id(), limit + 1);
         } else {
-            Cursor c = Cursor.decode(cursor, userId, month);
-            rows = expenses.findPageAfter(userId, from, to, c.expenseDate(), c.id(), limit + 1);
+            rows = c == null
+                    ? expenses.findFirstPageInCategory(userId, range.from(), range.to(), category.name(), limit + 1)
+                    : expenses.findPageAfterInCategory(userId, range.from(), range.to(), category.name(),
+                            c.expenseDate(), c.id(), limit + 1);
         }
         if (rows.size() <= limit) {
             return new Page(rows, null);
@@ -154,6 +144,21 @@ public class ExpenseService {
         List<Expense> items = rows.subList(0, limit);
         Expense last = items.getLast();
         return new Page(items, new Cursor(userId, month, last.expenseDate(), last.id()).encode());
+    }
+
+    // YYYY-MM-DD 형식의 해당 월 날짜만 허용한다.
+    private static LocalDate parseDate(String text, YearMonth month) {
+        try {
+            if (text.matches("\\d{4}-\\d{2}-\\d{2}")) {
+                LocalDate date = LocalDate.parse(text);
+                if (YearMonth.from(date).equals(month)) {
+                    return date;
+                }
+            }
+        } catch (DateTimeParseException ignored) {
+            // 아래에서 동일한 오류로 처리한다.
+        }
+        throw ApiException.invalidRequest("date", "YYYY-MM-DD 형식의 그 달 날짜여야 합니다.");
     }
 
     // 발급한 사용자·월에서만 유효한 불투명 커서. base64url("userId:YYYY-MM:YYYY-MM-DD:id")
@@ -184,72 +189,5 @@ public class ExpenseService {
             }
             return cursor;
         }
-    }
-
-    private LocalDate seoulToday() {
-        return LocalDate.ofInstant(clock.instant(), SEOUL);
-    }
-
-    private static void requireObject(JsonNode body) {
-        if (body == null || !body.isObject()) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "요청 본문을 읽을 수 없습니다.", null);
-        }
-    }
-
-    private static long amount(JsonNode node) {
-        if (node == null || !node.isIntegralNumber() || !node.canConvertToLong() || node.longValue() < 1
-                || node.longValue() > MAX_AMOUNT) {
-            throw ApiException.invalidRequest("amount", "1 이상 " + MAX_AMOUNT + " 이하의 정수여야 합니다.");
-        }
-        return node.longValue();
-    }
-
-    private LocalDate expenseDate(JsonNode node) {
-        if (node == null || !node.isString() || !node.stringValue().matches("\\d{4}-\\d{2}-\\d{2}")) {
-            throw ApiException.invalidRequest("expenseDate", "YYYY-MM-DD 형식이어야 합니다.");
-        }
-        LocalDate date;
-        try {
-            date = LocalDate.parse(node.stringValue());
-        } catch (DateTimeParseException e) {
-            throw ApiException.invalidRequest("expenseDate", "YYYY-MM-DD 형식이어야 합니다.");
-        }
-        if (date.isAfter(seoulToday()) || date.isBefore(MIN_DATE)) {
-            throw ApiException.invalidRequest("expenseDate", "2000-01-01부터 오늘까지만 허용합니다.");
-        }
-        return date;
-    }
-
-    private static Category category(JsonNode node) {
-        if (node != null && node.isString()) {
-            for (Category category : Category.values()) {
-                if (category.name().equals(node.stringValue())) {
-                    return category;
-                }
-            }
-        }
-        throw ApiException.invalidRequest("category", "허용되지 않는 카테고리입니다.");
-    }
-
-    // 생략·null·공백만 있는 메모는 null. 길이는 유니코드 코드 포인트 기준이다.
-    private static String memo(JsonNode node) {
-        if (node == null || node.isNull()) {
-            return null;
-        }
-        if (!node.isString()) {
-            throw ApiException.invalidRequest("memo", "문자열이어야 합니다.");
-        }
-        String memo = node.stringValue();
-        if (memo.isBlank()) {
-            return null;
-        }
-        // PostgreSQL TEXT는 NUL 문자를 저장할 수 없다.
-        if (memo.indexOf('\0') >= 0) {
-            throw ApiException.invalidRequest("memo", "허용되지 않는 문자가 있습니다.");
-        }
-        if (memo.codePointCount(0, memo.length()) > MEMO_MAX_CODE_POINTS) {
-            throw ApiException.invalidRequest("memo", "최대 " + MEMO_MAX_CODE_POINTS + "자입니다.");
-        }
-        return memo;
     }
 }

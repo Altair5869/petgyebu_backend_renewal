@@ -50,7 +50,7 @@ class HomeApiTests {
 
     @BeforeEach
     void reset() {
-        jdbc.execute("TRUNCATE expenses, monthly_budgets, users RESTART IDENTITY");
+        jdbc.execute("TRUNCATE expenses, category_goals, monthly_budgets, users RESTART IDENTITY");
         clock.set(TestAuthConfig.START);
     }
 
@@ -160,6 +160,16 @@ class HomeApiTests {
         String a = accessToken("a");
         setPet(1, "DOG");
         setBudget(1, "2026-09-01", 100000);
+
+        expectConflict(home(a), "BUDGET_REQUIRED");
+    }
+
+    @Test
+    void otherUsersCurrentBudgetDoesNotSatisfyCurrentMonth() throws Exception {
+        String a = accessToken("a");
+        accessToken("b");
+        setPet(1, "DOG");
+        setBudget(2, "2026-10-01", 100000);
 
         expectConflict(home(a), "BUDGET_REQUIRED");
     }

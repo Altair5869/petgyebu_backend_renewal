@@ -51,7 +51,7 @@ class ExpenseIdempotencyApiTests {
 
     @BeforeEach
     void reset() {
-        jdbc.execute("TRUNCATE expenses, monthly_budgets, users RESTART IDENTITY");
+        jdbc.execute("TRUNCATE expenses, category_goals, monthly_budgets, users RESTART IDENTITY");
         clock.set(TestAuthConfig.START);
     }
 
@@ -78,6 +78,30 @@ class ExpenseIdempotencyApiTests {
                 .andReturn().getResponse().getContentAsString();
 
         assertThat(second).isEqualTo(first);
+        assertThat(expenseCount()).isEqualTo(1);
+    }
+
+    @Test
+    void blankMemoReplayEqualsOmittedMemo() throws Exception {
+        String a = accessToken("a");
+        String key = UUID.randomUUID().toString();
+
+        create(a, "{\"amount\":1000,\"expenseDate\":\"2026-10-13\"}", key).andExpect(status().isCreated());
+        create(a, "{\"amount\":1000,\"expenseDate\":\"2026-10-13\",\"memo\":\"   \"}", key)
+                .andExpect(status().isOk());
+
+        assertThat(expenseCount()).isEqualTo(1);
+    }
+
+    @Test
+    void omittedCategoryReplayEqualsOther() throws Exception {
+        String a = accessToken("a");
+        String key = UUID.randomUUID().toString();
+
+        create(a, "{\"amount\":1000,\"expenseDate\":\"2026-10-13\"}", key).andExpect(status().isCreated());
+        create(a, "{\"amount\":1000,\"expenseDate\":\"2026-10-13\",\"category\":\"OTHER\"}", key)
+                .andExpect(status().isOk());
+
         assertThat(expenseCount()).isEqualTo(1);
     }
 

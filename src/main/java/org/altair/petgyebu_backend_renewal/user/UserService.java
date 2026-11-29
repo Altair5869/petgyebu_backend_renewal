@@ -1,14 +1,15 @@
 package org.altair.petgyebu_backend_renewal.user;
 
 import java.util.Set;
+import org.altair.petgyebu_backend_renewal.budget.MonthlyBudgetRepository;
 import org.altair.petgyebu_backend_renewal.common.ApiException;
 import org.altair.petgyebu_backend_renewal.common.DbErrors;
+import org.altair.petgyebu_backend_renewal.expense.ExpenseRepository;
+import org.altair.petgyebu_backend_renewal.goal.CategoryGoalRepository;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
-import tools.jackson.databind.JsonNode;
 
 @Service
 public class UserService {
@@ -17,10 +18,17 @@ public class UserService {
     private static final int WITHDRAW_ATTEMPTS = 3;
 
     private final UserRepository users;
+    private final ExpenseRepository expenses;
+    private final CategoryGoalRepository goals;
+    private final MonthlyBudgetRepository budgets;
     private final TransactionTemplate tx;
 
-    public UserService(UserRepository users, TransactionTemplate tx) {
+    public UserService(UserRepository users, ExpenseRepository expenses, CategoryGoalRepository goals,
+            MonthlyBudgetRepository budgets, TransactionTemplate tx) {
         this.users = users;
+        this.expenses = expenses;
+        this.goals = goals;
+        this.budgets = budgets;
         this.tx = tx;
     }
 
@@ -30,14 +38,16 @@ public class UserService {
         return users.findById(userId).orElseThrow(ApiException::unauthorized);
     }
 
-    // 지출 → 월 예산 → 사용자 순으로 한 트랜잭션에서 삭제한다. 어느 단계든 실패하면 모두 롤백된다.
-    // 삭제 도중 같은 사용자의 지출·예산이 끼어들어 FK 위반이 나면 새 트랜잭션으로 처음부터 다시 시도한다.
+    // 지출 → 월 예산 → 카테고리 목표 → 사용자 순으로 한 트랜잭션에서 삭제한다. 어느 단계든 실패하면 모두 롤백된다.
+    // 목표 PUT은 행을 잠그지 않고 한 문장씩 실행하므로 이 순서는 교착 상태와 무관하다(목표 PUT 잠금을 없앤 뒤에도 그대로 둔다).
+    // 삭제 도중 같은 사용자의 지출·목표·예산이 끼어들어 FK 위반이 나면 새 트랜잭션으로 처음부터 다시 시도한다.
     public void withdraw(long userId) {
         for (int attempt = 1; ; attempt++) {
             try {
                 tx.executeWithoutResult(status -> {
-                    users.deleteExpensesOf(userId);
-                    users.deleteMonthlyBudgetsOf(userId);
+                    expenses.deleteAllOfUser(userId);
+                    budgets.deleteAllOfUser(userId);
+                    goals.deleteAllOfUser(userId);
                     users.deleteUser(userId);
                 });
                 return;
@@ -51,17 +61,17 @@ public class UserService {
 
     // users.pet_type만 바꾼다. 지출·예산은 건드리지 않는다. 대소문자를 구분하고 null로 되돌리지 않는다.
     @Transactional
-    public User selectPet(long userId, JsonNode body) {
-        if (body == null || !body.isObject()) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "요청 본문을 읽을 수 없습니다.", null);
-        }
-        JsonNode petType = body.get("petType");
-        if (petType == null || !petType.isString() || !PET_TYPES.contains(petType.stringValue())) {
-            throw ApiException.invalidRequest("petType", "CAT 또는 DOG만 허용합니다.");
-        }
-        if (users.updatePetType(userId, petType.stringValue()) == 0) {
+    public User selectPet(long userId, PetRequest request) {
+        validatePetType(request.petType());
+        if (users.updatePetType(userId, request.petType()) == 0) {
             throw ApiException.unauthorized();
         }
         return me(userId);
+    }
+
+    private void validatePetType(String petType) {
+        if (!PET_TYPES.contains(petType)) {
+            throw ApiException.invalidRequest("petType", "CAT 또는 DOG만 허용합니다.");
+        }
     }
 }

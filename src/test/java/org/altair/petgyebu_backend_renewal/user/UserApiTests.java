@@ -36,7 +36,6 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
-import tools.jackson.databind.node.JsonNodeFactory;
 
 @Testcontainers
 @SpringBootTest
@@ -55,7 +54,7 @@ class UserApiTests {
 
     @BeforeEach
     void reset() {
-        jdbc.execute("TRUNCATE expenses, monthly_budgets, users RESTART IDENTITY");
+        jdbc.execute("TRUNCATE expenses, category_goals, monthly_budgets, users RESTART IDENTITY");
         clock.set(TestAuthConfig.START);
     }
 
@@ -100,8 +99,8 @@ class UserApiTests {
 
         withdraw(access).andExpect(status().isNoContent());
 
-        assertThat(counts(1)).containsExactly(0, 0, 0);
-        assertThat(counts(2)).containsExactly(1, 2, 1);
+        assertThat(counts(1)).containsExactly(0, 0, 0, 0);
+        assertThat(counts(2)).containsExactly(1, 2, 1, 1);
     }
 
     // 회귀 방지용: 래치로 출발만 맞추며 트랜잭션이 실제로 겹친다는 보장은 없다.
@@ -131,8 +130,8 @@ class UserApiTests {
             pool.shutdownNow();
         }
 
-        assertThat(counts(1)).containsExactly(0, 0, 0);
-        assertThat(counts(2)).containsExactly(1, 2, 1);
+        assertThat(counts(1)).containsExactly(0, 0, 0, 0);
+        assertThat(counts(2)).containsExactly(1, 2, 1, 1);
     }
 
     @Test
@@ -145,8 +144,8 @@ class UserApiTests {
 
         userService.withdraw(1);
 
-        assertThat(counts(1)).containsExactly(0, 0, 0);
-        assertThat(counts(2)).containsExactly(1, 2, 1);
+        assertThat(counts(1)).containsExactly(0, 0, 0, 0);
+        assertThat(counts(2)).containsExactly(1, 2, 1, 1);
     }
 
     @Test
@@ -182,7 +181,7 @@ class UserApiTests {
             jdbc.execute("DROP FUNCTION fail_user_delete()");
         }
 
-        assertThat(counts(1)).containsExactly(1, 2, 1);
+        assertThat(counts(1)).containsExactly(1, 2, 1, 1);
     }
 
     @Test
@@ -201,8 +200,8 @@ class UserApiTests {
             dropRacingInsertTrigger();
         }
 
-        assertThat(counts(1)).containsExactly(0, 0, 0);
-        assertThat(counts(2)).containsExactly(1, 2, 1);
+        assertThat(counts(1)).containsExactly(0, 0, 0, 0);
+        assertThat(counts(2)).containsExactly(1, 2, 1, 1);
     }
 
     @Test
@@ -219,7 +218,7 @@ class UserApiTests {
             dropRacingInsertTrigger();
         }
 
-        assertThat(counts(1)).containsExactly(1, 2, 1);
+        assertThat(counts(1)).containsExactly(1, 2, 1, 1);
     }
 
     @Test
@@ -284,7 +283,7 @@ class UserApiTests {
         assertThat(petType(1)).isEqualTo("DOG");
         assertThat(petType(2)).isEqualTo("CAT");
         assertThat(snapshot(1)).isEqualTo(before);
-        assertThat(counts(2)).containsExactly(1, 2, 1);
+        assertThat(counts(2)).containsExactly(1, 2, 1, 1);
     }
 
     @Test
@@ -293,12 +292,20 @@ class UserApiTests {
         jdbc.update("UPDATE users SET pet_type = 'CAT' WHERE id = 1");
 
         for (String body : new String[] {"{}", "{\"petType\":null}", "{\"petType\":\"cat\"}",
-                "{\"petType\":\"BIRD\"}", "{\"petType\":\"\"}", "{\"petType\":0}",
+                "{\"petType\":\"BIRD\"}", "{\"petType\":\"\"}"}) {
+            selectPet(access, body)
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                    .andExpect(jsonPath("$.fields[0].field").value("petType"))
+                    .andExpect(jsonPath("$.fields[0].message").value("CAT 또는 DOG만 허용합니다."));
+        }
+        for (String body : new String[] {"{\"petType\":1}", "{\"petType\":0}", "{\"petType\":true}",
                 "{\"petType\":[\"CAT\"]}"}) {
             selectPet(access, body)
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
-                    .andExpect(jsonPath("$.fields[0].field").value("petType"));
+                    .andExpect(jsonPath("$.fields[0].field").value("petType"))
+                    .andExpect(jsonPath("$.fields[0].message").value("형식이 올바르지 않습니다."));
         }
         for (String body : new String[] {"[]", "\"CAT\"", "{"}) {
             selectPet(access, body)
@@ -318,7 +325,7 @@ class UserApiTests {
 
     @Test
     void selectPetAfterRowVanishedIsUnauthorized() {
-        assertThatThrownBy(() -> userService.selectPet(99, JsonNodeFactory.instance.objectNode().put("petType", "CAT")))
+        assertThatThrownBy(() -> userService.selectPet(99, new PetRequest("CAT")))
                 .isInstanceOfSatisfying(ApiException.class,
                         e -> assertThat(e.code()).isEqualTo("UNAUTHORIZED"));
     }
@@ -373,15 +380,18 @@ class UserApiTests {
                 userId);
         jdbc.update("INSERT INTO expenses (user_id, amount, expense_date, category) VALUES (?, 2000, '2026-10-02', 'OTHER')",
                 userId);
+        jdbc.update("INSERT INTO category_goals (user_id, goal_month, category, amount) VALUES (?, '2026-10-01', 'CAFE', 1000)",
+                userId);
         jdbc.update("INSERT INTO monthly_budgets (user_id, budget_month, amount) VALUES (?, '2026-10-01', 100000)",
                 userId);
     }
 
-    // [users, expenses, monthly_budgets] 행 수
+    // [users, expenses, category_goals, monthly_budgets] 행 수
     private Integer[] counts(long userId) {
         return new Integer[] {
                 jdbc.queryForObject("SELECT count(*) FROM users WHERE id = ?", Integer.class, userId),
                 jdbc.queryForObject("SELECT count(*) FROM expenses WHERE user_id = ?", Integer.class, userId),
+                jdbc.queryForObject("SELECT count(*) FROM category_goals WHERE user_id = ?", Integer.class, userId),
                 jdbc.queryForObject("SELECT count(*) FROM monthly_budgets WHERE user_id = ?", Integer.class, userId)
         };
     }

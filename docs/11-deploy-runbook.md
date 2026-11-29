@@ -90,7 +90,7 @@ gcloud iam service-accounts add-iam-policy-binding "$DEPLOY_SA" --role=roles/iam
 | `SPRING_DATASOURCE_URL` | 1절의 Session pooler JDBC URL |
 | `SPRING_DATASOURCE_USERNAME` | `postgres.<project-ref>` |
 | `PETGYEBU_KAKAO_APP_ID` | 카카오 앱 ID(공개 값) |
-| `PETGYEBU_GOOGLE_CLIENT_IDS` | 구글 클라이언트 ID 목록, 쉼표 구분(공개 값). 워크플로가 따옴표로 감싸 넘긴다 |
+| `PETGYEBU_GOOGLE_CLIENT_IDS` | 구글 클라이언트 ID 목록(공개 값). 여러 개면 쉼표를 `\,`로 적는다(예: `id1\,id2`). 배포 액션은 쉼표를 변수 구분자로 읽고, 값을 따옴표로 감싸면 따옴표까지 값에 들어간다 |
 
 ## 6. 배포와 확인
 

@@ -29,7 +29,7 @@ API 계층은 인증된 사용자와 입력을 확인하고, 월 집계 계층�
 | 2 | `F-M01` | POST | `/api/v1/auth/refresh` | 현재 `refreshToken` → 두 토큰 교체, `accessExpiresInSeconds` | `users` |
 | 3 | `F-M01` | POST | `/api/v1/auth/logout` | 현재 `refreshToken`으로 활성 로그인 종료 → 204 | `users` |
 | 4 | `F-M01` | GET | `/api/v1/users/me` | `id`, `provider`(`KAKAO\|GOOGLE\|APPLE`), `petType`(`CAT\|DOG`); 선택 전 `petType: null` | `users` |
-| 5 | `F-M01` | DELETE | `/api/v1/users/me` | 지출 → 월 예산 → 카테고리 목표 → 사용자 순으로 한 트랜잭션에서 탈퇴 → 204 | 4개 테이블 |
+| 5 | `F-M01` | DELETE | `/api/v1/users/me` | 지출 → 월 예산 → 카테고리 목표 → 사용자 순으로 한 트랜잭션에서 탈퇴 → 204. 선택 본문 `{appleAuthorizationCode}`는 Apple 사용자만 필수이며 Apple 토큰 철회 뒤 삭제한다. 오류: `400 INVALID_REQUEST`(코드 누락·빈 값·4,096자 초과), `400 APPLE_REAUTH_FAILED`(재인증 실패), `503 SOCIAL_LOGIN_UNAVAILABLE`(Apple 장애·키 누락). 오류 시 아무것도 삭제하지 않는다 | 4개 테이블 |
 | 6 | `F-M02` | PUT | `/api/v1/users/me/pet` | `petType: CAT\|DOG` 선택·변경 → 갱신된 내 정보. 생략·`null`·그 밖의 값(대소문자 구분)은 400 `INVALID_REQUEST`(`petType`, `CAT 또는 DOG만 허용합니다.`), 문자열이 아니면 `형식이 올바르지 않습니다.` | `users` |
 | 7 | `F-M06` | GET | `/api/v1/home` | 현재 월의 `month`, `petType`, `petState`, `budgetAmount`, `spentAmount`, `usagePercent`, `budgetBalanceAmount` | `users`, `expenses`, `monthly_budgets` |
 | 8 | `F-M04` | GET | `/api/v1/months/{month}/budget` | 해당 월 `{month, amount}`; 미설정이면 `amount: null`. 2000-01~현재 월 밖·형식 오류는 400 `month` | `monthly_budgets` |

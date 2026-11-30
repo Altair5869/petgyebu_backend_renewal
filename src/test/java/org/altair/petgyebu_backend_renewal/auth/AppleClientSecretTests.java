@@ -65,6 +65,15 @@ class AppleClientSecretTests {
     }
 
     @Test
+    void nonP256KeyFailsAtStartupWithoutLeakingKeyContent() throws Exception {
+        String p384 = pem(new ECKeyGenerator(Curve.P_384).generate());
+
+        assertThatThrownBy(() -> new AppleClientSecret("T", "C", "K", p384, CLOCK))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasNoCause();
+    }
+
+    @Test
     void unparsableKeyFailsWithoutLeakingKeyContent() {
         String garbage = "-----BEGIN PRIVATE KEY-----\nTOP-SECRET-KEY-MATERIAL\n-----END PRIVATE KEY-----";
 

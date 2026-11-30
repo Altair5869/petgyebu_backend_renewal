@@ -4,6 +4,7 @@ import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.crypto.ECDSASigner;
+import com.nimbusds.jose.jwk.Curve;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import java.security.GeneralSecurityException;
@@ -69,7 +70,12 @@ final class AppleClientSecret {
                 .replaceAll("\\s", "");
         try {
             byte[] der = Base64.getDecoder().decode(base64);
-            return (ECPrivateKey) KeyFactory.getInstance("EC").generatePrivate(new PKCS8EncodedKeySpec(der));
+            ECPrivateKey key = (ECPrivateKey) KeyFactory.getInstance("EC").generatePrivate(new PKCS8EncodedKeySpec(der));
+            // ES256은 P-256 키만 서명할 수 있다. 다른 곡선은 탈퇴 때 500이 되므로 시작 시점에 거부한다.
+            if (!Curve.P_256.equals(Curve.forECParameterSpec(key.getParams()))) {
+                throw new IllegalArgumentException("Apple private key must be a P-256 key");
+            }
+            return key;
         } catch (IllegalArgumentException | GeneralSecurityException | ClassCastException e) {
             throw new IllegalArgumentException("Apple private key is not a valid PKCS#8 EC key");
         }

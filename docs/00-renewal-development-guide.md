@@ -18,7 +18,7 @@
 
 - 사용자가 직접 선택해 입력한 지출만 합산한다. 자동 금융 연동·거래 수집·수입·자동 분류·푸시·보상·상점·아이템은 MVP에서 제외한다.
 - CAT 또는 DOG 한 마리를 선택한다. 펫 성장·레벨·경험치와 별도 펫 테이블은 MVP에서 제외한다.
-- 카카오·구글 로그인과 iOS의 Sign in with Apple만 제공한다. 같은 사람이 각 공급자로 로그인하면 계정은 별개이며 자동 통합하지 않는다.
+- 카카오·구글 로그인과 iOS의 Sign in with Apple만 제공한다. 이 밖에 스토어 심사자만 쓰는 비밀번호 로그인(`DEMO`)이 있으며 일반 사용자 기능이 아니다. 같은 사람이 각 공급자로 로그인하면 계정은 별개이며 자동 통합하지 않는다.
 - 최초 진입은 **로그인 → 펫 선택 → 현재 월 예산 설정 → 현재 월 홈**이다. 펫 선택과 현재 월 예산은 홈 진입 전 필수다.
 - 새 달에는 직전 달 예산을 입력란에 미리 보여준다. 사용자가 확인하거나 변경해 저장하기 전에는 새 달 예산을 자동 생성하지 않는다.
 - 성공 판단의 우선 기준은 사용자가 숫자를 보지 않고 펫 상태의 의미를 이해하는지다. 상태 갱신을 이해하고 계속 기록하는지도 본다. 목표 수치는 아직 정하지 않았다.
@@ -97,7 +97,7 @@
 
 | 테이블 | 확정된 주요 필드와 근거 |
 |---|---|
-| `users` | `id`, `provider`(KAKAO/GOOGLE/APPLE), `provider_user_id`(공급자가 해당 사용자에게 부여한 ID), `pet_type`(온보딩 전 NULL), `created_at`, `last_login_time`, `active_session_id`, `refresh_token_hash`, `refresh_token_expires_at`. 별도의 `provider_id`는 `provider_user_id`와 같은 뜻이므로 두지 않는다. |
+| `users` | `id`, `provider`(KAKAO/GOOGLE/APPLE/DEMO), `provider_user_id`(공급자가 해당 사용자에게 부여한 ID), `pet_type`(온보딩 전 NULL), `created_at`, `last_login_time`, `active_session_id`, `refresh_token_hash`, `refresh_token_expires_at`. 별도의 `provider_id`는 `provider_user_id`와 같은 뜻이므로 두지 않는다. |
 | `expenses` | `id`, `user_id`, `amount`, `expense_date`, `category`, `memo`(`TEXT`), `created_at`, `updated_at`. `amount`는 이 테이블에서 지출액을 뜻한다. `idempotency_key`(`UUID`, NULL 허용)는 `(user_id, idempotency_key)`가 NULL이 아닐 때만 유일하다. |
 | `monthly_budgets` | `id`, `user_id`, `budget_month`(연도 포함, 해당 월 1일의 `DATE`), `amount`, `created_at`, `updated_at`. `amount`는 이 테이블에서 월 예산을 뜻한다. |
 | `category_goals` | `id`, `user_id`, `goal_month`(해당 월 1일의 `DATE`), `category`(`VARCHAR(20)`), `amount`, `created_at`, `updated_at`. `amount`는 이 테이블에서 카테고리 월 목표 금액을 뜻한다. |
@@ -114,10 +114,10 @@
 
 | # | 메서드 | 경로 | 확정된 용도 |
 |---:|---|---|---|
-| 1 | POST | `/api/v1/auth/login/{provider}` | 카카오·구글·Apple 로그인 |
+| 1 | POST | `/api/v1/auth/login/{provider}` | 카카오·구글·Apple 로그인과 심사용(`demo`) 로그인 |
 | 2 | POST | `/api/v1/auth/refresh` | 리프레시 토큰 교체 및 새 토큰 발급 |
 | 3 | POST | `/api/v1/auth/logout` | 현재 로그인 무효화 |
-| 4 | GET | `/api/v1/users/me` | `id, provider, petType` 조회. `provider`는 `KAKAO\|GOOGLE\|APPLE`, `petType`은 `CAT\|DOG`, 선택 전 `petType: null` |
+| 4 | GET | `/api/v1/users/me` | `id, provider, petType` 조회. `provider`는 `KAKAO\|GOOGLE\|APPLE\|DEMO`, `petType`은 `CAT\|DOG`, 선택 전 `petType: null` |
 | 5 | DELETE | `/api/v1/users/me` | 회원 탈퇴. 선택 본문 `{appleAuthorizationCode}`(Apple 사용자만 필수) |
 | 6 | PUT | `/api/v1/users/me/pet` | CAT/DOG 선택·변경, 갱신된 내 정보 반환. `petType` 생략·`null`·그 외 값은 400 `INVALID_REQUEST`(`CAT 또는 DOG만 허용합니다.`), 문자열이 아니면 `형식이 올바르지 않습니다.` |
 | 7 | GET | `/api/v1/home` | 현재 월 펫·금액 요약 |
@@ -145,7 +145,7 @@
 - 목표 GET은 `month, budgetAmount, goalTotalAmount, goalsExceedBudget, goals`를 반환한다. `goals`는 목표가 있는 카테고리만 `Category` 선언 순서로 담고 각 항목은 `category, goalAmount, spentAmount, remainingAmount, usagePercent`를 가진다. `spentAmount`는 통계의 카테고리 `spentAmount`와 같은 값, `remainingAmount = goalAmount - spentAmount`(음수면 초과), `usagePercent`는 홈·통계와 같이 소수 첫째 자리에서 버리며 100을 넘을 수 있다. 예산이 없으면 `budgetAmount: null`, `goalsExceedBudget: false`다. 목표 PUT 요청은 `{amount}`(1원 이상 1억 원 이하 정수)이고 200 `{month, category, amount}`를 반환한다. DELETE는 204다.
 - 인사이트는 `today, weekly, forecast`를 반환한다. `weekly`는 `thisWeek{from,to}`, `lastWeek{from,to}`(월요일 시작 달력 주, 이번 주 월요일~오늘과 7일 전 같은 요일 범위, 양 끝 포함)와 `categories`(`category, thisWeekAmount, lastWeekAmount, changeAmount = 이번 주 - 지난주`)를 가진다. `categories`는 두 범위 중 한쪽에라도 지출이 있는 카테고리만 `changeAmount` 내림차순·동률 `Category` 선언 순서이며 지출이 없으면 빈 배열이다. `forecast`는 `status, dailyAverageAmount, exhaustionDate`를 가진다. 인증 실패 401 외 오류 응답은 없다.
 - 로그인과 토큰 갱신 응답은 `accessToken, refreshToken, accessExpiresInSeconds`를 반환한다. 액세스 만료 초는 `900`이다. 갱신 요청은 현재 `refreshToken`을 보낸다. 로그아웃도 현재 리프레시 토큰으로 요청한다.
-- 로그인 요청 본문은 `{credential}`이다. `credential`은 4,096자 이하이며 넘으면 공급자 호출 전에 `400 INVALID_REQUEST`(`credential`)이다. `credential`은 카카오는 SDK가 발급한 액세스 토큰, 구글은 Google Sign-In의 ID 토큰, Apple은 Sign in with Apple의 identity token이다. 서버는 카카오 토큰 정보 API(`app_id` 일치)와 구글 JWKS(서명·`iss`·`aud`·`exp`)로 확인하고, Apple은 Apple JWKS(`https://appleid.apple.com/auth/keys`, RS256, `iss`=`https://appleid.apple.com`, `aud`=`PETGYEBU_APPLE_CLIENT_ID`)로 확인해 `sub`를 `provider_user_id`로 쓴다. 토큰이 틀리면 `401 SOCIAL_LOGIN_FAILED`, 공급자 장애·응답 이상·해당 공급자 설정 누락이면 `503 SOCIAL_LOGIN_UNAVAILABLE`이다. `{provider}`는 `kakao`·`google`·`apple`이며 대소문자를 구분하지 않는다. 로그인·갱신·로그아웃 세 경로는 `Authorization` 헤더가 있어도 무시하므로 만료된 액세스 토큰으로도 갱신·로그아웃할 수 있다.
+- 로그인 요청 본문은 `{credential}`이다. `credential`은 4,096자 이하이며 넘으면 공급자 호출 전에 `400 INVALID_REQUEST`(`credential`)이다. `credential`은 카카오는 SDK가 발급한 액세스 토큰, 구글은 Google Sign-In의 ID 토큰, Apple은 Sign in with Apple의 identity token이다. 서버는 카카오 토큰 정보 API(`app_id` 일치)와 구글 JWKS(서명·`iss`·`aud`·`exp`)로 확인하고, Apple은 Apple JWKS(`https://appleid.apple.com/auth/keys`, RS256, `iss`=`https://appleid.apple.com`, `aud`=`PETGYEBU_APPLE_CLIENT_ID`)로 확인해 `sub`를 `provider_user_id`로 쓴다. 토큰이 틀리면 `401 SOCIAL_LOGIN_FAILED`, 공급자 장애·응답 이상·해당 공급자 설정 누락이면 `503 SOCIAL_LOGIN_UNAVAILABLE`이다. `{provider}`는 `kakao`·`google`·`apple`·`demo`이며 대소문자를 구분하지 않는다. `demo`는 스토어 심사자용이며 `credential`이 데모 비밀번호(`PETGYEBU_DEMO_PASSWORD`)다. 서버는 UTF-8 바이트를 상수 시간으로 비교해 맞으면 고정 사용자 ID `reviewer`로 `(DEMO, reviewer)` 사용자를 찾거나 만든다. 틀리면 `401 SOCIAL_LOGIN_FAILED`(경고 로그에 입력값·비밀번호를 남기지 않는다), 설정이 비어 있으면 `503 SOCIAL_LOGIN_UNAVAILABLE`이다. 설정값이 1~23자면 앱 시작이 실패하고 24자 이상만 쓸 수 있다. `DEMO` 탈퇴는 카카오·구글처럼 본문 없이 바로 삭제하며 다시 로그인하면 새 사용자가 만들어진다. 한 활성 로그인 규칙이 그대로라 심사자 둘이 동시에 쓰면 서로 로그아웃시킨다(받아들인다). `bootTestRun`의 가짜 처리기는 `demo`에도 `ok:<id>`를 받는다. 운영 절차는 [배포 절차](11-deploy-runbook.md) 6-2절. 로그인·갱신·로그아웃 세 경로는 `Authorization` 헤더가 있어도 무시하므로 만료된 액세스 토큰으로도 갱신·로그아웃할 수 있다.
 
 ### 예산 소진 예측 (`forecast`)
 

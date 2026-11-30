@@ -137,6 +137,39 @@ Apple Developer Program 승인 전이라 아래는 모두 미완료다. 이 PR�
 - [ ] 4. `deploy.yml`에 `env_vars`(`PETGYEBU_APPLE_TEAM_ID`, `PETGYEBU_APPLE_KEY_ID`)와 `secrets`(`PETGYEBU_APPLE_PRIVATE_KEY=petgyebu-apple-private-key:latest`)를 추가하는 PR을 보내 배포한다.
 - [ ] 5. 실제 기기에서 Apple 로그인 → 펫·예산 → 탈퇴(재인증)를 진행하고, 탈퇴 뒤 iPhone 설정 → Apple 계정 → 로그인 및 보안 → "Apple로 로그인" 목록에서 Petgyebu가 사라졌는지 확인한다.
 
+## 6-2. 스토어 심사용 로그인 설정 (F-M01)
+
+스토어 심사자가 소셜 계정 없이 들어올 수 있게 `POST /api/v1/auth/login/demo`를 둔다. `credential`이 비밀번호이며 맞으면 고정 사용자 `(DEMO, reviewer)`로 로그인한다. 앱 업데이트마다 다시 심사를 받으므로 경로는 계속 켜 둔다.
+
+| 이름 | 성격 | 값 |
+| --- | --- | --- |
+| `PETGYEBU_DEMO_PASSWORD` | **비밀** | 24자 이상 무작위 값. 비어 있으면 `503 SOCIAL_LOGIN_UNAVAILABLE`(경로 꺼짐), 1~23자면 앱 시작이 실패한다 |
+
+비밀번호는 사람이 정하지 않고 무작위로 만든다. `openssl rand -base64 24`는 32자를 만든다. 파일로 만들어 Secret을 만든 뒤 파일은 지운다(3절의 다른 비밀과 같이 서울 단일 복제).
+
+```sh
+openssl rand -base64 24 | tr -d '\n' > demo-password.txt
+gcloud secrets create petgyebu-demo-password --data-file=demo-password.txt \
+  --replication-policy=user-managed --locations="$REGION"
+gcloud secrets add-iam-policy-binding petgyebu-demo-password \
+  --member="serviceAccount:$RUN_SA" --role=roles/secretmanager.secretAccessor
+# 심사 메모에 붙일 값을 확인한 뒤 파일을 지운다
+cat demo-password.txt; rm demo-password.txt
+```
+
+**배포 반영.** `deploy.yml`의 `secrets:`에 `PETGYEBU_DEMO_PASSWORD=petgyebu-demo-password:latest`를 추가하는 일은 Secret을 만든 뒤 별도 PR로 한다. 존재하지 않는 Secret을 참조하면 배포가 실패한다.
+
+**교체.** Secret에 새 버전을 추가하고(`openssl rand -base64 24 | tr -d '\n' | gcloud secrets versions add petgyebu-demo-password --data-file=-`) 다시 배포한다. 이미 로그인된 데모 세션은 리프레시 토큰이 끝날 때까지 이어진다. 데모 계정에는 실제 사용자 데이터가 없으므로 받아들인다. 새 비밀번호로 심사 메모도 고친다.
+
+**끄기.** Secret 값을 비우지 않고 `deploy.yml`의 `secrets:`에서 항목을 빼고 다시 배포한다. 값이 없으면 `503 SOCIAL_LOGIN_UNAVAILABLE`이다.
+
+**심사 메모 예시.** 아래 `<심사용 비밀번호>`를 위 파일의 값으로 바꿔 입력한다. 실제 값은 이 저장소·문서·앱 코드에 쓰지 않는다.
+
+- App Store Connect → App Review Information → 메모: `로그인 화면 아래 '심사용 로그인'을 누르고 비밀번호를 입력하세요. 비밀번호: <심사용 비밀번호>`
+- Google Play Console → 앱 콘텐츠 → 앱 액세스: `로그인 화면 아래 '심사용 로그인'을 누르고 비밀번호를 입력하세요. 비밀번호: <심사용 비밀번호>`
+
+두 심사자가 동시에 쓰면 먼저 로그인한 쪽이 로그아웃된다(한 활성 로그인 규칙). 데모 사용자가 탈퇴하면 다시 로그인할 때 새 사용자가 만들어진다.
+
 ## 7. 백업
 
 Supabase Free의 백업에 기대지 않는다. 7일 동안 활동이 없으면 프로젝트가 일시정지되므로 출시 전 대기 기간에는 대시보드에서 상태를 확인한다. 운영 DB를 주기적으로 받아 안전한 곳에 보관한다(PG 17 클라이언트 필요).

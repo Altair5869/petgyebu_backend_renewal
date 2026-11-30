@@ -9,7 +9,7 @@
 
 | 기능 | 스프린트 | 서버 책임 | 사용하는 데이터 |
 |---|---:|---|---|
-| `F-M01` 계정·인증 | 0 | 카카오·구글·Apple 계정 식별, 자체 토큰 발급·교체·무효화, 한 활성 로그인, 내 정보, 탈퇴 트랜잭션 | `users`; 탈퇴 시 `expenses`, `monthly_budgets`, `category_goals` 명시적 삭제 |
+| `F-M01` 계정·인증 | 0 | 카카오·구글·Apple·심사용(`DEMO`) 계정 식별, 자체 토큰 발급·교체·무효화, 한 활성 로그인, 내 정보, 탈퇴 트랜잭션 | `users`; 탈퇴 시 `expenses`, `monthly_budgets`, `category_goals` 명시적 삭제 |
 | `F-M02` 펫 선택 | 1 | `CAT`·`DOG` 선택·변경. 별도 펫 테이블과 성장 계산 없음 | `users.pet_type` |
 | `F-M03` 수동 지출 | 1 | 생성·월별 커서 목록·단건 조회·부분 수정·삭제, 입력 검증, 사용자 소유권 확인 | `expenses` |
 | `F-M04` 월 예산 | 2 | 월별 예산 조회, 2000-01~현재 월 설정·변경(과거 월 정정 포함), 동시 PUT의 단일 upsert | `monthly_budgets` |
@@ -25,10 +25,10 @@ API 계층은 인증된 사용자와 입력을 확인하고, 월 집계 계층�
 
 | # | 기능 | 메서드 | 경로 | 요청·응답 핵심 | 데이터 |
 |---:|---|---|---|---|---|
-| 1 | `F-M01` | POST | `/api/v1/auth/login/{provider}` | 카카오·구글·Apple 로그인 → `accessToken`, `refreshToken`, `accessExpiresInSeconds`. 본문 `{credential}` — 카카오 액세스 토큰·구글 ID 토큰·Apple identity token, 4,096자 이하(초과 시 `400 INVALID_REQUEST`) | `users` |
+| 1 | `F-M01` | POST | `/api/v1/auth/login/{provider}` | 카카오·구글·Apple·심사용(`demo`) 로그인 → `accessToken`, `refreshToken`, `accessExpiresInSeconds`. 본문 `{credential}` — 카카오 액세스 토큰·구글 ID 토큰·Apple identity token·데모 비밀번호, 4,096자 이하(초과 시 `400 INVALID_REQUEST`) | `users` |
 | 2 | `F-M01` | POST | `/api/v1/auth/refresh` | 현재 `refreshToken` → 두 토큰 교체, `accessExpiresInSeconds` | `users` |
 | 3 | `F-M01` | POST | `/api/v1/auth/logout` | 현재 `refreshToken`으로 활성 로그인 종료 → 204 | `users` |
-| 4 | `F-M01` | GET | `/api/v1/users/me` | `id`, `provider`(`KAKAO\|GOOGLE\|APPLE`), `petType`(`CAT\|DOG`); 선택 전 `petType: null` | `users` |
+| 4 | `F-M01` | GET | `/api/v1/users/me` | `id`, `provider`(`KAKAO\|GOOGLE\|APPLE\|DEMO`), `petType`(`CAT\|DOG`); 선택 전 `petType: null` | `users` |
 | 5 | `F-M01` | DELETE | `/api/v1/users/me` | 지출 → 월 예산 → 카테고리 목표 → 사용자 순으로 한 트랜잭션에서 탈퇴 → 204. 선택 본문 `{appleAuthorizationCode}`는 Apple 사용자만 필수이며 Apple 토큰 철회 뒤 삭제한다. 오류: `400 INVALID_REQUEST`(코드 누락·빈 값·4,096자 초과), `400 APPLE_REAUTH_FAILED`(재인증 실패), `503 SOCIAL_LOGIN_UNAVAILABLE`(Apple 장애·키 누락). 오류 시 아무것도 삭제하지 않는다 | 4개 테이블 |
 | 6 | `F-M02` | PUT | `/api/v1/users/me/pet` | `petType: CAT\|DOG` 선택·변경 → 갱신된 내 정보. 생략·`null`·그 밖의 값(대소문자 구분)은 400 `INVALID_REQUEST`(`petType`, `CAT 또는 DOG만 허용합니다.`), 문자열이 아니면 `형식이 올바르지 않습니다.` | `users` |
 | 7 | `F-M06` | GET | `/api/v1/home` | 현재 월의 `month`, `petType`, `petState`, `budgetAmount`, `spentAmount`, `usagePercent`, `budgetBalanceAmount` | `users`, `expenses`, `monthly_budgets` |
@@ -54,7 +54,7 @@ API 계층은 인증된 사용자와 입력을 확인하고, 월 집계 계층�
 
 - 액세스 토큰은 15분, 리프레시 토큰은 마지막 사용 후 30일 유효하다. 갱신은 리프레시 토큰을 교체한다. 새 로그인·로그아웃·탈퇴 후 이전 액세스 토큰도 현재 `active_session_id`와 불일치해 거부된다.
 - 앱은 `GET /users/me`로 펫을 확인하고 현재 월 예산을 조회한 뒤 홈에 들어간다. `GET /home`은 현재 월만 반환한다. 펫이 없으면 409 `PET_REQUIRED`, 현재 월 예산이 없으면 409 `BUDGET_REQUIRED`다. 둘 다 없으면 펫 선택을 먼저 안내한다.
-- 공급자는 `KAKAO`, `GOOGLE`, `APPLE`만 사용하고 각 공급자의 사용자 ID는 `provider_user_id`에 저장한다. 같은 사람이 다른 공급자를 쓰면 별도 계정이다. 카카오 토큰은 토큰 정보 API의 app_id 일치로, 구글 ID 토큰은 JWKS 서명·iss·aud·exp로, Apple identity token은 Apple JWKS(RS256)의 서명·iss·aud(번들 ID)·exp로 확인한다. 앱인토스용 토스 로그인은 후속 결정이다. 앱 개발자 참고: 카카오는 SDK의 accessToken, 구글은 idToken을 보낸다. Android에서 idToken을 받으려면 webClientId가 필요하며 그 웹 클라이언트 ID도 PETGYEBU_GOOGLE_CLIENT_IDS에 포함해야 한다.
+- 공급자는 `KAKAO`, `GOOGLE`, `APPLE`, `DEMO`만 사용하고 각 공급자의 사용자 ID는 `provider_user_id`에 저장한다. 같은 사람이 다른 공급자를 쓰면 별도 계정이다. 카카오 토큰은 토큰 정보 API의 app_id 일치로, 구글 ID 토큰은 JWKS 서명·iss·aud·exp로, Apple identity token은 Apple JWKS(RS256)의 서명·iss·aud(번들 ID)·exp로 확인한다. `DEMO`는 스토어 심사용이며 `credential`이 `PETGYEBU_DEMO_PASSWORD`와 일치하면 고정 ID `reviewer`로 들어온다(설정이 비면 503, 1~23자면 시작 실패). 앱인토스용 토스 로그인은 후속 결정이다. 앱 개발자 참고: 카카오는 SDK의 accessToken, 구글은 idToken을 보낸다. Android에서 idToken을 받으려면 webClientId가 필요하며 그 웹 클라이언트 ID도 PETGYEBU_GOOGLE_CLIENT_IDS에 포함해야 한다.
 
 ### 지출·예산
 

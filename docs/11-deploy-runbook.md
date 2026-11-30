@@ -1,6 +1,6 @@
 # 배포 절차: Cloud Run + Supabase Free
 
-- 갱신: 2026-10-26
+- 갱신: 2026-11-30
 - 기준: [인프라·기술 스택](05-infra-stack.md) 5절의 단계별 배포
 - 상태: 저장소 준비(`Dockerfile`, `.github/workflows/deploy.yml`)와 계정 설정 절차. 이 문서만으로 배포 완료를 뜻하지 않는다.
 
@@ -93,6 +93,7 @@ gcloud iam service-accounts add-iam-policy-binding "$DEPLOY_SA" --role=roles/iam
 | `SPRING_DATASOURCE_URL` | 1절의 Session pooler JDBC URL |
 | `SPRING_DATASOURCE_USERNAME` | `postgres.<project-ref>` |
 | `PETGYEBU_KAKAO_APP_ID` | 카카오 앱 ID(공개 값) |
+| `PETGYEBU_APPLE_CLIENT_ID` | Apple 클라이언트 ID = 앱 번들 ID `com.altair.petgyebu`(공개 값) |
 | `PETGYEBU_GOOGLE_CLIENT_IDS` | 구글 클라이언트 ID 목록(공개 값). 여러 개면 쉼표를 `\,`로 적는다(예: `id1\,id2`). 배포 액션은 쉼표를 변수 구분자로 읽고, 값을 따옴표로 감싸면 따옴표까지 값에 들어간다 |
 
 ## 6. 배포와 확인
@@ -101,9 +102,40 @@ gcloud iam service-accounts add-iam-policy-binding "$DEPLOY_SA" --role=roles/iam
 - 설정: 1 vCPU·1GiB, startup CPU boost, 최소 인스턴스 1·최대 2(콜드 스타트가 약 11초라 앱의 10초 시간 초과보다 길어 1개를 항상 켜 둔다. 대기 비용은 서울 Tier 2 기준 월 약 2만 5천 원), 인스턴스당 Hikari 풀 3, 연결 대기 시간 5초(`application.yaml`의 `connection-timeout`; 풀이 모두 사용 중이면 5초 뒤 공통 `500 INTERNAL_ERROR`). 새 리비전으로 넘어가는 동안에는 이전 리비전 인스턴스도 떠 있어 연결이 최대 12개까지 늘 수 있다. Supabase Free의 연결 한도와 `pg_dump` 같은 운영 연결을 합쳐 넘지 않게 한다. 앱이 시작할 때 Flyway가 스키마를 적용한다.
 - 배포 뒤 서비스 URL(`https://petgyebu-backend-....run.app`)로 확인한다.
   - 토큰 없이 `GET /api/v1/home` → 401
-  - 엉터리 credential로 `POST /api/v1/auth/login/kakao`·`google` → 401 `SOCIAL_LOGIN_FAILED`(503이면 공급자 ID 설정 누락)
+  - 엉터리 credential로 `POST /api/v1/auth/login/kakao`·`google`·`apple` → 401 `SOCIAL_LOGIN_FAILED`(503이면 공급자 ID 설정 누락)
   - 앱 운영 빌드의 API 주소를 서비스 URL로 바꿔 로그인 → 펫 → 예산 → 홈을 확인한다.
 - 되돌리기: Cloud Run 콘솔에서 이전 리비전으로 트래픽을 옮긴다. 마이그레이션이 추가된 배포는 이전 리비전과 스키마 호환을 먼저 확인한다.
+
+## 6-1. Sign in with Apple 설정 (F-M01)
+
+설정 값 4개(모두 Cloud Run 환경 변수·Secret이며 앱 시작 시 읽는다).
+
+| 이름 | 성격 | 값 |
+| --- | --- | --- |
+| `PETGYEBU_APPLE_CLIENT_ID` | 공개 | 번들 ID `com.altair.petgyebu`. identity token의 `aud` 확인에 쓴다. 없으면 Apple 로그인은 `503 SOCIAL_LOGIN_UNAVAILABLE` |
+| `PETGYEBU_APPLE_TEAM_ID` | 공개 | Apple Developer 팀 ID |
+| `PETGYEBU_APPLE_KEY_ID` | 공개 | Sign in with Apple 키의 Key ID |
+| `PETGYEBU_APPLE_PRIVATE_KEY` | **비밀** | `.p8` 파일 내용(PEM). Secret Manager에만 둔다 |
+
+`PETGYEBU_APPLE_PRIVATE_KEY`에는 실제 줄바꿈이 있어야 한다. `\n` 이스케이프로 붙여 넣지 않고 `.p8` 파일에서 바로 만든다. PEM이 깨져 있으면 앱 시작이 실패하고, 값이 비어 있으면 앱은 뜨지만 Apple 사용자 탈퇴만 `503`이다.
+
+```sh
+# 3절의 다른 비밀과 같이 서울 단일 복제. 파일은 만든 뒤 저장소 밖 안전한 곳에만 보관한다.
+gcloud secrets create petgyebu-apple-private-key --data-file=AuthKey_XXXX.p8 \
+  --replication-policy=user-managed --locations="$REGION"
+gcloud secrets add-iam-policy-binding petgyebu-apple-private-key \
+  --member="serviceAccount:$RUN_SA" --role=roles/secretmanager.secretAccessor
+```
+
+### 승인 뒤 별도 작업 체크리스트 (아직 하지 않음)
+
+Apple Developer Program 승인 전이라 아래는 모두 미완료다. 이 PR의 `deploy.yml`은 `PETGYEBU_APPLE_CLIENT_ID`만 넘기며, 존재하지 않는 Secret을 `secrets:`에 참조하면 배포가 실패하므로 나머지는 아래 4번에서 추가한다.
+
+- [ ] 1. App ID `com.altair.petgyebu`에 Sign in with Apple capability를 켠다.
+- [ ] 2. Sign in with Apple 키(`.p8`)를 만들고 Key ID·Team ID를 기록한다.
+- [ ] 3. 위 명령으로 Secret Manager에 `petgyebu-apple-private-key`를 만들고, GitHub `production` 변수 `PETGYEBU_APPLE_CLIENT_ID`(`com.altair.petgyebu`)·`PETGYEBU_APPLE_TEAM_ID`·`PETGYEBU_APPLE_KEY_ID`를 추가한다.
+- [ ] 4. `deploy.yml`에 `env_vars`(`PETGYEBU_APPLE_TEAM_ID`, `PETGYEBU_APPLE_KEY_ID`)와 `secrets`(`PETGYEBU_APPLE_PRIVATE_KEY=petgyebu-apple-private-key:latest`)를 추가하는 PR을 보내 배포한다.
+- [ ] 5. 실제 기기에서 Apple 로그인 → 펫·예산 → 탈퇴(재인증)를 진행하고, 탈퇴 뒤 iPhone 설정 → Apple 계정 → 로그인 및 보안 → "Apple로 로그인" 목록에서 Petgyebu가 사라졌는지 확인한다.
 
 ## 7. 백업
 

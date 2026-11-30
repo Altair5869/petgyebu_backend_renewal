@@ -26,6 +26,17 @@ public class SocialLoginConfig {
                 CONNECT_TIMEOUT, READ_TIMEOUT);
     }
 
+    // 탈퇴 시 Apple 토큰 철회. 키 설정(team/key id·private key)이 비어 있으면 철회는 503이다.
+    @Bean
+    AppleAccountRevoker appleAccountRevoker(SocialLoginProperties properties, Clock clock,
+            JwksIdTokenVerifier appleIdTokenVerifier) {
+        SocialLoginProperties.Apple apple = properties.apple();
+        AppleClientSecret secret = new AppleClientSecret(apple.teamId(), apple.clientId(), apple.keyId(),
+                apple.privateKey(), clock);
+        return new AppleTokenRevoker(apple.baseUrl(), apple.clientId(), secret, appleIdTokenVerifier,
+                CONNECT_TIMEOUT, READ_TIMEOUT);
+    }
+
     @Bean
     SocialIdentityVerifier socialIdentityVerifier(SocialLoginProperties properties, Clock clock,
             JwksIdTokenVerifier appleIdTokenVerifier) {

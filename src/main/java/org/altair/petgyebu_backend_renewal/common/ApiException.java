@@ -29,6 +29,11 @@ public class ApiException extends RuntimeException {
                 "소셜 로그인을 사용할 수 없습니다.", null);
     }
 
+    // 탈퇴 전 Apple 재인증 코드가 만료·재사용되었거나 다른 Apple 계정의 것이다.
+    public static ApiException appleReauthFailed() {
+        return new ApiException(HttpStatus.BAD_REQUEST, "APPLE_REAUTH_FAILED", "Apple 재인증을 확인할 수 없습니다.", null);
+    }
+
     public static ApiException invalidRequest(String field, String message) {
         return new ApiException(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "요청 값이 올바르지 않습니다.",
                 List.of(new ApiError.FieldError(field, message)));

@@ -71,6 +71,15 @@ class UserApiTests {
     }
 
     @Test
+    void loginAcceptsAppleProviderCaseInsensitive() throws Exception {
+        String access = accessToken(login("APPLE", "ok:a1"));
+
+        me(access)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.provider").value("APPLE"));
+    }
+
+    @Test
     void meReturnsOnlyCallersInfoWithSelectedPetType() throws Exception {
         login("google", "ok:g1");
         String access = accessToken(login("kakao", "ok:k1"));

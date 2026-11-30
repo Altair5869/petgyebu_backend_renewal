@@ -4,7 +4,7 @@ import java.util.Arrays;
 import java.util.Optional;
 
 public enum Provider {
-    KAKAO, GOOGLE;
+    KAKAO, GOOGLE, APPLE;
 
     public static Optional<Provider> from(String value) {
         return Arrays.stream(values()).filter(p -> p.name().equalsIgnoreCase(value)).findFirst();

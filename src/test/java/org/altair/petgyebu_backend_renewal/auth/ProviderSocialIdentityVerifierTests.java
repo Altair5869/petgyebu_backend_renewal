@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
+import java.util.Set;
 import org.altair.petgyebu_backend_renewal.common.ApiException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -23,8 +24,10 @@ class ProviderSocialIdentityVerifierTests {
         kakao = FakeProviderServer.start();
         verifier = new ProviderSocialIdentityVerifier(
                 new KakaoTokenVerifier(kakao.uri(), "123", Duration.ofSeconds(2), Duration.ofSeconds(2)),
-                new GoogleIdTokenVerifier(kakao.uri(), List.of(), Clock.systemUTC(), Duration.ofSeconds(2),
-                        Duration.ofSeconds(2)));
+                new JwksIdTokenVerifier("Google", kakao.uri(), Set.of("accounts.google.com"), List.of(),
+                        Clock.systemUTC(), Duration.ofSeconds(2), Duration.ofSeconds(2)),
+                new JwksIdTokenVerifier("Apple", kakao.uri(), Set.of("https://appleid.apple.com"), List.of(),
+                        Clock.systemUTC(), Duration.ofSeconds(2), Duration.ofSeconds(2)));
     }
 
     @AfterEach
@@ -42,6 +45,13 @@ class ProviderSocialIdentityVerifierTests {
     @Test
     void delegatesGoogleToGoogleVerifier() {
         assertThatThrownBy(() -> verifier.verify(Provider.GOOGLE, "t"))
+                .isInstanceOfSatisfying(ApiException.class,
+                        e -> assertThat(e.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE));
+    }
+
+    @Test
+    void delegatesAppleToAppleVerifier() {
+        assertThatThrownBy(() -> verifier.verify(Provider.APPLE, "t"))
                 .isInstanceOfSatisfying(ApiException.class,
                         e -> assertThat(e.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE));
     }

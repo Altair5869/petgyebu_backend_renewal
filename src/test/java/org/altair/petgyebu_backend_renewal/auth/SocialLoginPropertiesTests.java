@@ -48,6 +48,36 @@ class SocialLoginPropertiesTests {
                 });
     }
 
+    @Test
+    void appleDefaultsToEmptyConfigAndRealEndpoints() {
+        runner.run(context -> {
+            SocialLoginProperties.Apple apple = context.getBean(SocialLoginProperties.class).apple();
+            assertThat(apple.clientId()).isEmpty();
+            assertThat(apple.teamId()).isEmpty();
+            assertThat(apple.keyId()).isEmpty();
+            assertThat(apple.privateKey()).isEmpty();
+            assertThat(apple.jwkSetUri()).isEqualTo(URI.create("https://appleid.apple.com/auth/keys"));
+            assertThat(apple.baseUrl()).isEqualTo(URI.create("https://appleid.apple.com"));
+        });
+    }
+
+    @Test
+    void appleValuesAreStrippedAndPrivateKeyIsHiddenFromToString() {
+        runner.withPropertyValues(
+                        "petgyebu.social.apple.client-id= com.altair.petgyebu ",
+                        "petgyebu.social.apple.team-id= TEAM123456 ",
+                        "petgyebu.social.apple.key-id= KEY1234567 ",
+                        "petgyebu.social.apple.private-key= SECRET-PEM-BODY ")
+                .run(context -> {
+                    SocialLoginProperties.Apple apple = context.getBean(SocialLoginProperties.class).apple();
+                    assertThat(apple.clientId()).isEqualTo("com.altair.petgyebu");
+                    assertThat(apple.teamId()).isEqualTo("TEAM123456");
+                    assertThat(apple.keyId()).isEqualTo("KEY1234567");
+                    assertThat(apple.privateKey()).isEqualTo("SECRET-PEM-BODY");
+                    assertThat(apple.toString()).contains("com.altair.petgyebu").doesNotContain("SECRET-PEM-BODY");
+                });
+    }
+
     @Configuration(proxyBeanMethods = false)
     @EnableConfigurationProperties(SocialLoginProperties.class)
     static class PropertiesConfig {

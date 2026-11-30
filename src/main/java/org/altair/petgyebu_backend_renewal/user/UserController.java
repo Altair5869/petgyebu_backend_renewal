@@ -41,7 +41,8 @@ public class UserController {
 
     @DeleteMapping
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    void withdraw(@AuthenticationPrincipal AuthUser authUser) {
-        userService.withdraw(authUser.userId());
+    void withdraw(@AuthenticationPrincipal AuthUser authUser,
+            @RequestBody(required = false) WithdrawRequest request) {
+        userService.withdraw(authUser.userId(), request == null ? null : request.appleAuthorizationCode());
     }
 }

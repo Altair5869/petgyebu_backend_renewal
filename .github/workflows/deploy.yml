@@ -62,6 +62,7 @@ jobs:
             SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE=3
             PETGYEBU_KAKAO_APP_ID=${{ vars.PETGYEBU_KAKAO_APP_ID }}
             PETGYEBU_GOOGLE_CLIENT_IDS=${{ vars.PETGYEBU_GOOGLE_CLIENT_IDS }}
+            PETGYEBU_APPLE_CLIENT_ID=${{ vars.PETGYEBU_APPLE_CLIENT_ID }}
           secrets: |
             SPRING_DATASOURCE_PASSWORD=petgyebu-db-password:latest
             PETGYEBU_JWT_SECRET=petgyebu-jwt-secret:latest

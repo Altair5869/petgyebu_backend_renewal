@@ -31,4 +31,10 @@ public class TestAuthConfig {
             throw ApiException.socialLoginFailed();
         };
     }
+
+    @Bean
+    @Primary
+    FakeAppleAccountRevoker fakeAppleAccountRevoker() {
+        return new FakeAppleAccountRevoker();
+    }
 }

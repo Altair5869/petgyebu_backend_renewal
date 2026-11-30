@@ -8,7 +8,7 @@
 ## 1. 문서 적용 순서
 
 1. Claude Code는 리뉴얼 작업 전에 이 문서를 읽는다. `docs/01-*.md`~`docs/10-*.md`는 이 기준에 맞춰 재수정했다. 세부 문서가 충돌하면 **이 문서가 우선**한다.
-2. `sources/`는 이전 프로젝트의 읽기 전용 자료다. 성장·레벨, 선택적 예산, 70% 상태 경계, Apple 로그인, 미래 지출 허용, 과거 월 펫 표시, 기존 12개 API 경로를 현행 요구사항으로 가져오지 않는다.
+2. `sources/`는 이전 프로젝트의 읽기 전용 자료다. 성장·레벨, 선택적 예산, 70% 상태 경계, 미래 지출 허용, 과거 월 펫 표시, 기존 12개 API 경로를 현행 요구사항으로 가져오지 않는다.
 3. 이전 검토 기록인 `docs/04-review-log.md`는 확정된 계약의 근거로 사용하지 않으며 최종 개발 문서 묶음에서도 제외한다.
 4. 계약을 변경할 때 관련 문서를 함께 갱신하고 이 기준과 대조한다. 미확정 사항은 추측해 확정하지 않는다.
 
@@ -18,7 +18,7 @@
 
 - 사용자가 직접 선택해 입력한 지출만 합산한다. 자동 금융 연동·거래 수집·수입·자동 분류·푸시·보상·상점·아이템은 MVP에서 제외한다.
 - CAT 또는 DOG 한 마리를 선택한다. 펫 성장·레벨·경험치와 별도 펫 테이블은 MVP에서 제외한다.
-- 카카오·구글 로그인만 제공한다. 같은 사람이 각 공급자로 로그인하면 계정은 별개이며 자동 통합하지 않는다.
+- 카카오·구글 로그인과 iOS의 Sign in with Apple만 제공한다. 같은 사람이 각 공급자로 로그인하면 계정은 별개이며 자동 통합하지 않는다.
 - 최초 진입은 **로그인 → 펫 선택 → 현재 월 예산 설정 → 현재 월 홈**이다. 펫 선택과 현재 월 예산은 홈 진입 전 필수다.
 - 새 달에는 직전 달 예산을 입력란에 미리 보여준다. 사용자가 확인하거나 변경해 저장하기 전에는 새 달 예산을 자동 생성하지 않는다.
 - 성공 판단의 우선 기준은 사용자가 숫자를 보지 않고 펫 상태의 의미를 이해하는지다. 상태 갱신을 이해하고 계속 기록하는지도 본다. 목표 수치는 아직 정하지 않았다.
@@ -81,7 +81,7 @@
 
 ## 6. 계정과 인증
 
-- 카카오·구글 로그인 성공 시 서버가 자체 액세스·리프레시 토큰을 발급한다. 앱을 닫았다 열어도 로그인을 유지한다.
+- 카카오·구글·Apple 로그인 성공 시 서버가 자체 액세스·리프레시 토큰을 발급한다. 앱을 닫았다 열어도 로그인을 유지한다.
 - **한 계정에는 한 활성 로그인만** 둔다. 새 로그인은 이전 로그인과 토큰을 무효화한다. 액세스 토큰은 15분, 리프레시 토큰은 마지막 사용 후 30일 동안 유효하다. 30일 사용하지 않으면 소셜 로그인을 다시 한다.
 - 토큰 갱신마다 새 액세스·리프레시 토큰을 발급하고 이전 리프레시 토큰은 무효화한다. 앱은 새 토큰으로 교체한다. 같은 리프레시 토큰으로는 갱신이 한 번만 성공하므로 앱은 갱신 요청을 한 번에 하나만 보내고, 진행 중인 갱신 결과를 다른 요청이 함께 사용한다.
 - `active_session_id`는 **이번 로그인**의 식별자다. 앱 설치나 휴대폰 식별자인 `device_id`와 다르다. 액세스 토큰의 세션 ID를 현재 사용자 값과 비교해 새 로그인·로그아웃 후 이전 액세스 토큰도 거부한다.
@@ -89,6 +89,7 @@
 - `device_id`는 MVP 테이블에 추가하지 않는다. 기기 관리·푸시의 목적과 식별 방식이 정해질 때 재검토한다.
 - 로그아웃 요청은 현재 리프레시 토큰으로 서버의 활성 로그인을 지우고 204로 응답한다. 앱도 보관한 토큰을 지운다.
 - 탈퇴 시 지출 → 월 예산 → 카테고리 목표 → 사용자 순으로 **한 DB 트랜잭션에서 명시적으로 삭제**한다. DB `ON DELETE CASCADE`는 사용하지 않는다. 탈퇴 후 남은 토큰은 거부한다. 탈퇴와 겹친 지출 생성·예산 PUT이 사용자 FK 위반으로 실패하면 `401 UNAUTHORIZED`다. 탈퇴와 겹친 목표 PUT은 잠금 없이 한 문장씩 실행되므로 탈퇴가 예산을 지우고 먼저 커밋했으면 `409 BUDGET_REQUIRED`, 예산 조회 뒤 upsert 전에 사용자가 지워졌으면 사용자 FK 위반으로 `401 UNAUTHORIZED`, upsert가 먼저 커밋됐으면 200이고 그 목표 행은 탈퇴가 지운다(사용자 삭제 전에 끼어들었으면 아래 재시도로 지운다). 탈퇴 중 같은 사용자의 행이 끼어들어 FK 위반이 나면 삭제 트랜잭션을 처음부터 다시 실행한다(최대 3회, 모두 실패하면 `500 INTERNAL_ERROR`).
+- 탈퇴 요청 본문은 선택이며 `{ "appleAuthorizationCode": "..." }`다. 카카오·구글 사용자는 본문을 무시하고 204를 돌려준다(`Content-Type: application/json`인데 JSON이 깨졌으면 공급자와 관계없이 전역 처리기가 `400 INVALID_REQUEST`를 돌려준다). Apple 사용자는 코드가 없거나 비어 있거나 4,096자를 넘으면 `400 INVALID_REQUEST`(`appleAuthorizationCode`)다. 서버는 코드를 Apple 토큰 엔드포인트로 교환하고 응답의 `id_token`을 위 Apple 검증기로 확인해 `sub`가 이 사용자의 `provider_user_id`와 같은지 본다. `invalid_grant`(코드 만료·재사용)·`id_token` 검증 실패·`sub` 불일치는 `400 APPLE_REAUTH_FAILED`(401은 앱이 세션 종료로 처리하므로 쓰지 않는다), Apple 장애·타임아웃·키 설정 누락·그 밖의 Apple 오류는 `503 SOCIAL_LOGIN_UNAVAILABLE`이며 어느 오류에서도 아무것도 지우지 않는다. 받은 `refresh_token`의 철회(`/auth/revoke`)는 DB 트랜잭션 밖에서 삭제 전에 한다. 이미 삭제된 사용자의 재요청은 Apple을 호출하지 않고 204다. Apple client secret은 요청마다 ES256 JWT(`kid`=`PETGYEBU_APPLE_KEY_ID`, `iss`=`PETGYEBU_APPLE_TEAM_ID`, `sub`=`PETGYEBU_APPLE_CLIENT_ID`, 유효 5분)로 만들며 `PETGYEBU_APPLE_PRIVATE_KEY`(`.p8` PEM)가 깨져 있으면 앱 시작이 실패한다. 키 값이 비어 있으면 앱은 뜨고 Apple 로그인도 되며 Apple 사용자 탈퇴만 503이다. `bootTestRun`의 가짜 처리기는 로그인 credential `ok:<id>`를 받고, 탈퇴 코드는 `ok:<id>`가 사용자와 맞으면 성공, `unavailable`이면 503, 그 밖은 `APPLE_REAUTH_FAILED`로 처리한다.
 
 ## 7. 데이터 모델과 제약
 
@@ -96,7 +97,7 @@
 
 | 테이블 | 확정된 주요 필드와 근거 |
 |---|---|
-| `users` | `id`, `provider`(KAKAO/GOOGLE), `provider_user_id`(공급자가 해당 사용자에게 부여한 ID), `pet_type`(온보딩 전 NULL), `created_at`, `last_login_time`, `active_session_id`, `refresh_token_hash`, `refresh_token_expires_at`. 별도의 `provider_id`는 `provider_user_id`와 같은 뜻이므로 두지 않는다. |
+| `users` | `id`, `provider`(KAKAO/GOOGLE/APPLE), `provider_user_id`(공급자가 해당 사용자에게 부여한 ID), `pet_type`(온보딩 전 NULL), `created_at`, `last_login_time`, `active_session_id`, `refresh_token_hash`, `refresh_token_expires_at`. 별도의 `provider_id`는 `provider_user_id`와 같은 뜻이므로 두지 않는다. |
 | `expenses` | `id`, `user_id`, `amount`, `expense_date`, `category`, `memo`(`TEXT`), `created_at`, `updated_at`. `amount`는 이 테이블에서 지출액을 뜻한다. `idempotency_key`(`UUID`, NULL 허용)는 `(user_id, idempotency_key)`가 NULL이 아닐 때만 유일하다. |
 | `monthly_budgets` | `id`, `user_id`, `budget_month`(연도 포함, 해당 월 1일의 `DATE`), `amount`, `created_at`, `updated_at`. `amount`는 이 테이블에서 월 예산을 뜻한다. |
 | `category_goals` | `id`, `user_id`, `goal_month`(해당 월 1일의 `DATE`), `category`(`VARCHAR(20)`), `amount`, `created_at`, `updated_at`. `amount`는 이 테이블에서 카테고리 월 목표 금액을 뜻한다. |
@@ -109,15 +110,15 @@
 
 ## 8. API 경로와 응답 계약
 
-접두사는 `/api/v1`, `{month}`는 `YYYY-MM`이다. **20개 동작, 15개 고유 경로**다. 로그인 요청의 credential은 카카오 SDK 액세스 토큰·구글 ID 토큰이다(스토어 앱 기준).
+접두사는 `/api/v1`, `{month}`는 `YYYY-MM`이다. **20개 동작, 15개 고유 경로**다. 로그인 요청의 credential은 카카오 SDK 액세스 토큰·구글 ID 토큰·Apple identity token이다(스토어 앱 기준, Apple은 iOS만).
 
 | # | 메서드 | 경로 | 확정된 용도 |
 |---:|---|---|---|
-| 1 | POST | `/api/v1/auth/login/{provider}` | 카카오·구글 로그인 |
+| 1 | POST | `/api/v1/auth/login/{provider}` | 카카오·구글·Apple 로그인 |
 | 2 | POST | `/api/v1/auth/refresh` | 리프레시 토큰 교체 및 새 토큰 발급 |
 | 3 | POST | `/api/v1/auth/logout` | 현재 로그인 무효화 |
-| 4 | GET | `/api/v1/users/me` | `id, provider, petType` 조회. `provider`는 `KAKAO\|GOOGLE`, `petType`은 `CAT\|DOG`, 선택 전 `petType: null` |
-| 5 | DELETE | `/api/v1/users/me` | 회원 탈퇴 |
+| 4 | GET | `/api/v1/users/me` | `id, provider, petType` 조회. `provider`는 `KAKAO\|GOOGLE\|APPLE`, `petType`은 `CAT\|DOG`, 선택 전 `petType: null` |
+| 5 | DELETE | `/api/v1/users/me` | 회원 탈퇴. 선택 본문 `{appleAuthorizationCode}`(Apple 사용자만 필수) |
 | 6 | PUT | `/api/v1/users/me/pet` | CAT/DOG 선택·변경, 갱신된 내 정보 반환. `petType` 생략·`null`·그 외 값은 400 `INVALID_REQUEST`(`CAT 또는 DOG만 허용합니다.`), 문자열이 아니면 `형식이 올바르지 않습니다.` |
 | 7 | GET | `/api/v1/home` | 현재 월 펫·금액 요약 |
 | 8 | GET | `/api/v1/months/{month}/budget` | 해당 월 예산 조회, 미설정 시 `amount: null`. `{month}`는 지출 목록과 같이 2000-01부터 서울 기준 현재 월까지의 `YYYY-MM`만 허용하고 그 외는 400 `INVALID_REQUEST`(`month`) |
@@ -144,7 +145,7 @@
 - 목표 GET은 `month, budgetAmount, goalTotalAmount, goalsExceedBudget, goals`를 반환한다. `goals`는 목표가 있는 카테고리만 `Category` 선언 순서로 담고 각 항목은 `category, goalAmount, spentAmount, remainingAmount, usagePercent`를 가진다. `spentAmount`는 통계의 카테고리 `spentAmount`와 같은 값, `remainingAmount = goalAmount - spentAmount`(음수면 초과), `usagePercent`는 홈·통계와 같이 소수 첫째 자리에서 버리며 100을 넘을 수 있다. 예산이 없으면 `budgetAmount: null`, `goalsExceedBudget: false`다. 목표 PUT 요청은 `{amount}`(1원 이상 1억 원 이하 정수)이고 200 `{month, category, amount}`를 반환한다. DELETE는 204다.
 - 인사이트는 `today, weekly, forecast`를 반환한다. `weekly`는 `thisWeek{from,to}`, `lastWeek{from,to}`(월요일 시작 달력 주, 이번 주 월요일~오늘과 7일 전 같은 요일 범위, 양 끝 포함)와 `categories`(`category, thisWeekAmount, lastWeekAmount, changeAmount = 이번 주 - 지난주`)를 가진다. `categories`는 두 범위 중 한쪽에라도 지출이 있는 카테고리만 `changeAmount` 내림차순·동률 `Category` 선언 순서이며 지출이 없으면 빈 배열이다. `forecast`는 `status, dailyAverageAmount, exhaustionDate`를 가진다. 인증 실패 401 외 오류 응답은 없다.
 - 로그인과 토큰 갱신 응답은 `accessToken, refreshToken, accessExpiresInSeconds`를 반환한다. 액세스 만료 초는 `900`이다. 갱신 요청은 현재 `refreshToken`을 보낸다. 로그아웃도 현재 리프레시 토큰으로 요청한다.
-- 로그인 요청 본문은 `{credential}`이다. `credential`은 4,096자 이하이며 넘으면 공급자 호출 전에 `400 INVALID_REQUEST`(`credential`)이다. `credential`은 카카오는 SDK가 발급한 액세스 토큰, 구글은 Google Sign-In의 ID 토큰이다. 서버는 카카오 토큰 정보 API(`app_id` 일치)와 구글 JWKS(서명·`iss`·`aud`·`exp`)로 확인한다. 토큰이 틀리면 `401 SOCIAL_LOGIN_FAILED`, 공급자 장애·응답 이상·해당 공급자 설정 누락이면 `503 SOCIAL_LOGIN_UNAVAILABLE`이다. `{provider}`는 `kakao`·`google`이며 대소문자를 구분하지 않는다. 로그인·갱신·로그아웃 세 경로는 `Authorization` 헤더가 있어도 무시하므로 만료된 액세스 토큰으로도 갱신·로그아웃할 수 있다.
+- 로그인 요청 본문은 `{credential}`이다. `credential`은 4,096자 이하이며 넘으면 공급자 호출 전에 `400 INVALID_REQUEST`(`credential`)이다. `credential`은 카카오는 SDK가 발급한 액세스 토큰, 구글은 Google Sign-In의 ID 토큰, Apple은 Sign in with Apple의 identity token이다. 서버는 카카오 토큰 정보 API(`app_id` 일치)와 구글 JWKS(서명·`iss`·`aud`·`exp`)로 확인하고, Apple은 Apple JWKS(`https://appleid.apple.com/auth/keys`, RS256, `iss`=`https://appleid.apple.com`, `aud`=`PETGYEBU_APPLE_CLIENT_ID`)로 확인해 `sub`를 `provider_user_id`로 쓴다. 토큰이 틀리면 `401 SOCIAL_LOGIN_FAILED`, 공급자 장애·응답 이상·해당 공급자 설정 누락이면 `503 SOCIAL_LOGIN_UNAVAILABLE`이다. `{provider}`는 `kakao`·`google`·`apple`이며 대소문자를 구분하지 않는다. 로그인·갱신·로그아웃 세 경로는 `Authorization` 헤더가 있어도 무시하므로 만료된 액세스 토큰으로도 갱신·로그아웃할 수 있다.
 
 ### 예산 소진 예측 (`forecast`)
 
@@ -170,7 +171,7 @@
 - 요청 본문 필드의 JSON 타입이 틀리면(예: 로그인 `credential`이 문자열이 아님, 정수 필드에 문자열·소수 `1.5`·`1e3`, 문자열 필드에 숫자) 해당 필드를 가리키는 `400 INVALID_REQUEST`(`fields`, 메시지 `형식이 올바르지 않습니다.`)다. JSON이 깨졌거나 객체가 아니면 필드 없이 `400 INVALID_REQUEST`(`요청 본문을 읽을 수 없습니다.`)다. 정의되지 않은 속성은 무시한다.
 - `POST /expenses`의 `Idempotency-Key` 헤더는 선택이며 없으면 매번 새 지출을 만든다. 값은 표준 36자 UUID(대소문자 무관)이며 형식이 틀리면 `400 INVALID_REQUEST`(`Idempotency-Key`)다. 본문 검증이 키 형식 검증과 키 조회보다 먼저다. `POST /expenses` 본문의 틀린 필드는 `fields[]`에 모두 보고한다(순서 보장 없음). JSON 타입이 틀린 값(`amount`에 문자열·소수·불리언, `memo`에 숫자 등)은 그 필드 하나와 `형식이 올바르지 않습니다.`로 응답하고, 숫자가 든 문자열 메모(`"1234"`)는 허용한다. 정규화 후 비교하므로 `memo` 생략과 공백만 있는 문자열, `category` 생략과 `OTHER`는 같은 내용이다. 같은 사용자·같은 키에 정규화 후 `amount`·`expenseDate`·`category`·`memo`가 같으면 `200`과 기존 지출, 본문이 다르면 `409 IDEMPOTENCY_KEY_REUSED`다. 지출을 삭제하면 그 키로 다시 `201`로 만들 수 있다.
 - 월 지출 건수 상한: 사용자별로 `expenseDate`가 속한 월마다 지출은 최대 1,000건이다. 그 달이 이미 1,000건이면 `POST /expenses`는 `409 MONTHLY_EXPENSE_LIMIT_EXCEEDED`이고 행을 만들지 않는다. 검사 순서는 본문 → `Idempotency-Key` 형식 → 기존 키 재시도(가득 찬 달이어도 `200`) → 상한이다. `PATCH /expenses/{expenseId}`는 날짜가 다른 월로 바뀔 때만 대상 월을 같은 기준으로 검사하며(본문 검증 → 존재·소유 404 → 상한) 거부되면 행은 바뀌지 않는다. 같은 월 안의 수정은 상한을 보지 않는다. 잠금 없이 건수만 확인하므로 경계에서 동시에 처리 중인 생성 요청 수(인스턴스당 동시 요청 수 × 인스턴스 수)만큼 상한을 넘을 수 있다. 한 번 넘으면 이후 요청은 모두 거부된다.
-- 인증 관련 오류 코드: 입력 오류 `400 INVALID_REQUEST`(`fields` 포함), 공급자 확인 실패 `401 SOCIAL_LOGIN_FAILED`, 토큰 없음·무효·만료·종료된 로그인 `401 UNAUTHORIZED`(사유 구분 없음), 공급자 장애·응답 이상·설정 누락 `503 SOCIAL_LOGIN_UNAVAILABLE`.
+- 인증 관련 오류 코드: 입력 오류 `400 INVALID_REQUEST`(`fields` 포함), 공급자 확인 실패 `401 SOCIAL_LOGIN_FAILED`, 토큰 없음·무효·만료·종료된 로그인 `401 UNAUTHORIZED`(사유 구분 없음), 공급자 장애·응답 이상·설정 누락 `503 SOCIAL_LOGIN_UNAVAILABLE`, Apple 재인증 실패 `400 APPLE_REAUTH_FAILED`.
 - 목표 규칙: 목표는 달마다 따로 정하며 다음 달로 이어지지 않는다. `{month}`는 예산과 같이 2000-01부터 서울 기준 현재 월까지만 받는다. `{category}`는 7개 값(대소문자는 지출 생성과 같다)이다. PUT 검사 순서는 본문 → `month` → `category` → 예산 존재 → 합계 한도이며, 그 달 예산이 없으면 409 `BUDGET_REQUIRED`, `(다른 카테고리 목표 합) + amount > 예산`이면 409 `CATEGORY_GOALS_EXCEED_BUDGET`(합이 예산과 같으면 허용, 행은 바뀌지 않음)이다. 이 규칙은 하나뿐이어서 예산이 이미 목표 합보다 낮은 상태에서 목표를 줄이는 PUT도 결과 합이 예산을 넘으면 막고, 목표 삭제나 예산 증액으로 푼다. 예산을 목표 합보다 낮추는 것은 허용하며 이때 목표 GET이 `goalsExceedBudget: true`를 내려 앱이 알린다. 합계 한도는 절대 불변식이 아니라 입력 가드다. 목표 PUT은 예산 행을 잠그지 않고 예산·목표를 읽어 검사한 뒤 upsert하므로, 같은 사용자·월의 동시 PUT이 함께 통과하면 목표 합이 예산을 넘을 수 있다. 이 상태는 예산을 낮춘 경우와 같이 GET의 `goalsExceedBudget: true`로 드러나고 목표 삭제나 예산 증액으로 푼다. DELETE는 예산이 없어도 400·409 없이 204이며 다른 사용자의 행은 건드리지 않는다. 펫 상태는 카테고리 목표와 무관하게 전체 예산 기준이다.
 - 지출 목록의 입력 검증 순서는 `month` → `limit` → `category` → `date` → `cursor`다. `date`가 있으면 조회 범위를 그날로 좁히며 정렬·`limit`·커서 규칙은 그대로다.
 - 성공 응답은 지출 생성 201(같은 `Idempotency-Key` 재시도는 200), 조회·수정 200, 지출 삭제·로그아웃·탈퇴 204다. 예산 PUT과 목표 PUT은 생성·변경 모두 200이며 목표 삭제는 204다.
@@ -198,7 +199,7 @@
 
 | 항목 | 지금 남겨두는 이유 |
 |---|---|
-| 앱인토스 로그인 | 앱인토스 미니앱은 토스 로그인만 허용한다(2026-10-16 확인, [토스 로그인 소개](https://developers-apps-in-toss.toss.im/login/intro.html)). 앱인토스 출시 때 공급자 TOSS(인가 코드 교환·mTLS·연결 끊기 콜백)를 별도로 설계한다. 카카오·구글은 스토어 앱용이다. |
+| 앱인토스 로그인 | 앱인토스 미니앱은 토스 로그인만 허용한다(2026-10-16 확인, [토스 로그인 소개](https://developers-apps-in-toss.toss.im/login/intro.html)). 앱인토스 출시 때 공급자 TOSS(인가 코드 교환·mTLS·연결 끊기 콜백)를 별도로 설계한다. 카카오·구글·Apple은 스토어 앱용이다. |
 | 캐시의 출시 적용과 구현 제품 | 2026-11-02 실험에서 **비채택**했다. DB 왕복 약 2ms에서 홈·통계 p95(3회 중앙값)가 모두 50ms 이하라 캐시 없이 충분하다([2026-11-02 실험 결과](../perf/results/2026-11-02-cache-experiment.md)). 실제 배포 환경에서 왕복이 5ms 안팎이면 홈이 50ms를 넘을 수 있어 배포 후 다시 측정해 판단한다. |
 
 위 두 항목 이외에 암호학적 토큰 형식, 커서 인코딩, 통계의 동률 처리 구현 등은 이 문서의 **관찰 가능한 계약을 지키는 범위에서** 상세 기술 문서와 구현 단계에서 정한다.

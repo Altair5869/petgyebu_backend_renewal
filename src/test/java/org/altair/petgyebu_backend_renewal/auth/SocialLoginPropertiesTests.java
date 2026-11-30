@@ -78,6 +78,20 @@ class SocialLoginPropertiesTests {
                 });
     }
 
+    @Test
+    void demoPasswordDefaultsToEmpty() {
+        runner.run(context -> assertThat(context.getBean(SocialLoginProperties.class).demo().password()).isEmpty());
+    }
+
+    @Test
+    void demoPasswordIsStrippedAndHiddenFromToString() {
+        runner.withPropertyValues("petgyebu.social.demo.password= SECRET-DEMO-PASSWORD ").run(context -> {
+            SocialLoginProperties.Demo demo = context.getBean(SocialLoginProperties.class).demo();
+            assertThat(demo.password()).isEqualTo("SECRET-DEMO-PASSWORD");
+            assertThat(demo.toString()).doesNotContain("SECRET-DEMO-PASSWORD");
+        });
+    }
+
     @Configuration(proxyBeanMethods = false)
     @EnableConfigurationProperties(SocialLoginProperties.class)
     static class PropertiesConfig {

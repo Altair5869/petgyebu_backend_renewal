@@ -19,6 +19,7 @@ import java.util.concurrent.TimeUnit;
 
 import com.jayway.jsonpath.JsonPath;
 import org.altair.petgyebu_backend_renewal.common.ApiException;
+import org.altair.petgyebu_backend_renewal.support.FakeAppleAccountRevoker;
 import org.altair.petgyebu_backend_renewal.support.MutableClock;
 import org.altair.petgyebu_backend_renewal.support.TestAuthConfig;
 import org.junit.jupiter.api.BeforeEach;
@@ -51,11 +52,13 @@ class UserApiTests {
     @Autowired MutableClock clock;
     @Autowired JdbcTemplate jdbc;
     @Autowired UserService userService;
+    @Autowired FakeAppleAccountRevoker revoker;
 
     @BeforeEach
     void reset() {
         jdbc.execute("TRUNCATE expenses, category_goals, monthly_budgets, users RESTART IDENTITY");
         clock.set(TestAuthConfig.START);
+        revoker.reset();
     }
 
     @Test
@@ -127,7 +130,7 @@ class UserApiTests {
             for (int i = 0; i < threads; i++) {
                 results.add(pool.submit(() -> {
                     start.await();
-                    userService.withdraw(1);
+                    userService.withdraw(1, null);
                     return null;
                 }));
             }
@@ -149,12 +152,90 @@ class UserApiTests {
         login("kakao", "ok:other");
         seedRows(1);
         seedRows(2);
-        userService.withdraw(1);
+        userService.withdraw(1, null);
 
-        userService.withdraw(1);
+        userService.withdraw(1, null);
 
         assertThat(counts(1)).containsExactly(0, 0, 0, 0);
         assertThat(counts(2)).containsExactly(1, 2, 1, 1);
+    }
+
+    @Test
+    void appleWithdrawalWithMatchingCodeDeletesAccount() throws Exception {
+        String access = accessToken(login("apple", "ok:a1"));
+        seedRows(1);
+
+        withdrawWithBody(access, "{\"appleAuthorizationCode\":\"ok:a1\"}").andExpect(status().isNoContent());
+
+        assertThat(counts(1)).containsExactly(0, 0, 0, 0);
+        assertThat(revoker.calls()).isEqualTo(1);
+        expectUnauthorized(me(access));
+    }
+
+    @Test
+    void appleWithdrawalWithoutCodeIsInvalidRequest() throws Exception {
+        String access = accessToken(login("apple", "ok:a1"));
+        seedRows(1);
+
+        withdraw(access)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.fields[0].field").value("appleAuthorizationCode"));
+        withdrawWithBody(access, "{\"appleAuthorizationCode\":\"  \"}")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fields[0].field").value("appleAuthorizationCode"));
+        withdrawWithBody(access, "{\"appleAuthorizationCode\":\"" + "a".repeat(4097) + "\"}")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fields[0].field").value("appleAuthorizationCode"));
+
+        assertThat(counts(1)).containsExactly(1, 2, 1, 1);
+        assertThat(revoker.calls()).isZero();
+    }
+
+    @Test
+    void appleWithdrawalWithOtherAppleIdIsReauthFailed() throws Exception {
+        String access = accessToken(login("apple", "ok:a1"));
+        seedRows(1);
+
+        withdrawWithBody(access, "{\"appleAuthorizationCode\":\"ok:someone-else\"}")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("APPLE_REAUTH_FAILED"));
+
+        assertThat(counts(1)).containsExactly(1, 2, 1, 1);
+        me(access).andExpect(status().isOk());
+    }
+
+    @Test
+    void withdrawalKeepsAccountWhenAppleUnavailable() throws Exception {
+        String access = accessToken(login("apple", "ok:a1"));
+        seedRows(1);
+
+        withdrawWithBody(access, "{\"appleAuthorizationCode\":\"unavailable\"}")
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("SOCIAL_LOGIN_UNAVAILABLE"));
+
+        assertThat(counts(1)).containsExactly(1, 2, 1, 1);
+    }
+
+    @Test
+    void nonAppleWithdrawalIgnoresBody() throws Exception {
+        String access = accessToken(login("kakao", "ok:k1"));
+        seedRows(1);
+
+        withdrawWithBody(access, "{\"appleAuthorizationCode\":\"garbage\"}").andExpect(status().isNoContent());
+
+        assertThat(counts(1)).containsExactly(0, 0, 0, 0);
+        assertThat(revoker.calls()).isZero();
+    }
+
+    @Test
+    void withdrawingAlreadyWithdrawnAppleUserSkipsApple() throws Exception {
+        login("apple", "ok:a1");
+        userService.withdraw(1, "ok:a1");
+
+        userService.withdraw(1, "ok:a1");
+
+        assertThat(revoker.calls()).isEqualTo(1);
     }
 
     @Test
@@ -184,7 +265,7 @@ class UserApiTests {
                 CREATE TRIGGER fail_user_delete BEFORE DELETE ON users
                 FOR EACH ROW EXECUTE FUNCTION fail_user_delete()""");
         try {
-            assertThatThrownBy(() -> userService.withdraw(1)).hasMessageContaining("forced user delete failure");
+            assertThatThrownBy(() -> userService.withdraw(1, null)).hasMessageContaining("forced user delete failure");
         } finally {
             jdbc.execute("DROP TRIGGER fail_user_delete ON users");
             jdbc.execute("DROP FUNCTION fail_user_delete()");
@@ -243,7 +324,7 @@ class UserApiTests {
                 FOR EACH ROW EXECUTE FUNCTION fail_user_delete()""");
         try {
             // FK가 아닌 무결성 오류(23505)는 DataIntegrityViolationException이어도 다시 시도하지 않는다.
-            assertThatThrownBy(() -> userService.withdraw(1))
+            assertThatThrownBy(() -> userService.withdraw(1, null))
                     .isInstanceOf(DataIntegrityViolationException.class)
                     .hasMessageContaining("forced user delete failure");
             assertThat(attempts()).isEqualTo(1);
@@ -417,6 +498,13 @@ class UserApiTests {
 
     private ResultActions withdraw(String accessToken) throws Exception {
         return mvc.perform(delete("/api/v1/users/me").header("Authorization", "Bearer " + accessToken));
+    }
+
+    private ResultActions withdrawWithBody(String accessToken, String body) throws Exception {
+        return mvc.perform(delete("/api/v1/users/me")
+                .header("Authorization", "Bearer " + accessToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body));
     }
 
     private String accessToken(ResultActions login) throws Exception {

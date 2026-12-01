@@ -24,6 +24,14 @@ class SocialLoginConfigTests {
     }
 
     @Test
+    void partiallyConfiguredTossHasNoRequestFactory() throws IOException {
+        assertThat(SocialLoginConfig.tossRequestFactory(new SocialLoginProperties.Toss(pem("cert.pem"), "", BASE)))
+                .isNull();
+        assertThat(SocialLoginConfig.tossRequestFactory(new SocialLoginProperties.Toss("", pem("key.pem"), BASE)))
+                .isNull();
+    }
+
+    @Test
     void validPemPairBuildsRequestFactory() throws IOException {
         var toss = new SocialLoginProperties.Toss(pem("cert.pem"), pem("key.pem"), BASE);
 

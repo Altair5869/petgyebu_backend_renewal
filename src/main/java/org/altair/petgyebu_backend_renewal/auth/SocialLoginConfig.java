@@ -8,6 +8,8 @@ import java.util.List;
 import java.util.Set;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLSocketFactory;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.ssl.SslBundle;
 import org.springframework.boot.ssl.pem.PemContent;
 import org.springframework.boot.ssl.pem.PemSslStoreBundle;
@@ -21,6 +23,8 @@ import org.springframework.context.annotation.Configuration;
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(SocialLoginProperties.class)
 public class SocialLoginConfig {
+    private static final Logger log = LoggerFactory.getLogger(SocialLoginConfig.class);
+
 
     static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(2);
     static final Duration READ_TIMEOUT = Duration.ofSeconds(3);
@@ -63,6 +67,9 @@ public class SocialLoginConfig {
     // 인라인 PEM 인증서·개인 키로 mTLS 요청 팩터리를 만든다. 설정이 없으면 null(503), PEM이 잘못되면 예외로 기동을 멈춘다.
     static ClientHttpRequestFactory tossRequestFactory(SocialLoginProperties.Toss toss) {
         if (!toss.configured()) {
+            if (!toss.certificate().isEmpty() || !toss.privateKey().isEmpty()) {
+                log.warn("Toss mTLS is partially configured; TOSS login stays unavailable");
+            }
             return null;
         }
         // PEM 헤더·푸터가 없는 값은 Spring이 파일 경로로 읽으려 하고 예외 메시지에 값을 그대로 담으므로 먼저 막는다.

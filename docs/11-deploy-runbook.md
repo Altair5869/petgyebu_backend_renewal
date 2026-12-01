@@ -228,9 +228,16 @@ gcloud secrets versions add petgyebu-toss-mtls-private-key --data-file=<변환�
 https://<appName>.apps.tossmini.com,https://<appName>.private-apps.tossmini.com
 ```
 
-Origin은 정확히 이 형태여야 한다. 끝에 `/`를 붙이지 않고, 경로를 넣지 않고, `*`는 절대 쓰지 않는다. 서버는 이 목록에 없는 Origin에는 CORS 헤더를 주지 않고, 허용 대상은 `/api/v1/**`, 메서드 `GET POST PUT PATCH DELETE OPTIONS`, 헤더 `Authorization Content-Type Idempotency-Key`이며 쿠키는 쓰지 않는다. 쉼표가 변수 구분자로 읽히므로 값에 `\,`를 쓰는 규칙은 `PETGYEBU_GOOGLE_CLIENT_IDS`와 같다. 확인:
+위는 논리적인 값이다. 배포 액션의 `env_vars`는 쉼표를 변수 구분자로 읽으므로 GitHub Variables에는 쉼표를 `\,`로 이스케이프해 넣는다.
+
+```
+https://<appName>.apps.tossmini.com\,https://<appName>.private-apps.tossmini.com
+```
+
+Origin은 정확히 이 형태여야 한다. 끝에 `/`를 붙이지 않고, 경로를 넣지 않고, `*`는 절대 쓰지 않는다. 서버는 이 목록에 없는 Origin에는 CORS 헤더를 주지 않고, 허용 대상은 `/api/v1/**`, 메서드 `GET POST PUT PATCH DELETE OPTIONS`, 헤더 `Authorization Content-Type Idempotency-Key`이며 쿠키는 쓰지 않는다. 쉼표가 변수 구분자로 읽히므로 값에 `\,`를 쓰는 규칙은 `PETGYEBU_GOOGLE_CLIENT_IDS`와 같다. 서버는 `*`가 들어 있는 값이면 시작을 멈춘다(모든 Origin 허용을 막는 고정 메시지). 확인:
 
 ```sh
+SERVICE_URL=$(gcloud run services describe petgyebu-backend --region="$REGION" --format='value(status.url)')
 curl -si -X OPTIONS "$SERVICE_URL/api/v1/auth/login/toss" \
   -H "Origin: https://<appName>.apps.tossmini.com" \
   -H "Access-Control-Request-Method: POST" -H "Access-Control-Request-Headers: content-type" | head -n 10
@@ -245,7 +252,12 @@ gcloud run services update petgyebu-backend --region="$REGION" \
   --remove-secrets=PETGYEBU_TOSS_MTLS_CERTIFICATE,PETGYEBU_TOSS_MTLS_PRIVATE_KEY
 ```
 
-그리고 `deploy.yml`의 두 항목도 빼서 다음 배포가 다시 붙이지 않게 한다. 값이 없으면 `503 SOCIAL_LOGIN_UNAVAILABLE`이다. CORS를 끄려면 `PETGYEBU_CORS_ALLOWED_ORIGINS`를 비운다.
+그리고 `deploy.yml`의 두 항목도 빼서 다음 배포가 다시 붙이지 않게 한다. 값이 없으면 `503 SOCIAL_LOGIN_UNAVAILABLE`이다. CORS를 끄려면 같은 이유로 둘 다 한다. 환경 변수를 서비스에서 지우고, 워크플로 vars(`PETGYEBU_CORS_ALLOWED_ORIGINS`)에서도 빼서 다음 배포가 다시 붙이지 않게 한다.
+
+```sh
+gcloud run services update petgyebu-backend --region="$REGION" \
+  --remove-env-vars=PETGYEBU_CORS_ALLOWED_ORIGINS
+```
 
 **확인하지 못한 것.** 실제 토스 서버와의 mTLS 핸드셰이크는 콘솔 발급 인증서로만 확인할 수 있어 인증서를 받은 뒤 처음 확인한다.
 

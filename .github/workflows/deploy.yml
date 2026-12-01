@@ -66,3 +66,4 @@ jobs:
           secrets: |
             SPRING_DATASOURCE_PASSWORD=petgyebu-db-password:latest
             PETGYEBU_JWT_SECRET=petgyebu-jwt-secret:latest
+            PETGYEBU_DEMO_PASSWORD=petgyebu-demo-password:latest

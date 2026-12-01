@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
+import java.util.Set;
 import org.altair.petgyebu_backend_renewal.common.ApiException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -23,8 +24,11 @@ class ProviderSocialIdentityVerifierTests {
         kakao = FakeProviderServer.start();
         verifier = new ProviderSocialIdentityVerifier(
                 new KakaoTokenVerifier(kakao.uri(), "123", Duration.ofSeconds(2), Duration.ofSeconds(2)),
-                new GoogleIdTokenVerifier(kakao.uri(), List.of(), Clock.systemUTC(), Duration.ofSeconds(2),
-                        Duration.ofSeconds(2)));
+                new JwksIdTokenVerifier("Google", kakao.uri(), Set.of("accounts.google.com"), List.of(),
+                        Clock.systemUTC(), Duration.ofSeconds(2), Duration.ofSeconds(2)),
+                new JwksIdTokenVerifier("Apple", kakao.uri(), Set.of("https://appleid.apple.com"), List.of(),
+                        Clock.systemUTC(), Duration.ofSeconds(2), Duration.ofSeconds(2)),
+                new DemoCredentialVerifier("demo-password-with-24-chars"));
     }
 
     @AfterEach
@@ -44,6 +48,18 @@ class ProviderSocialIdentityVerifierTests {
         assertThatThrownBy(() -> verifier.verify(Provider.GOOGLE, "t"))
                 .isInstanceOfSatisfying(ApiException.class,
                         e -> assertThat(e.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE));
+    }
+
+    @Test
+    void delegatesAppleToAppleVerifier() {
+        assertThatThrownBy(() -> verifier.verify(Provider.APPLE, "t"))
+                .isInstanceOfSatisfying(ApiException.class,
+                        e -> assertThat(e.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE));
+    }
+
+    @Test
+    void delegatesDemoToDemoVerifier() {
+        assertThat(verifier.verify(Provider.DEMO, "demo-password-with-24-chars")).isEqualTo("reviewer");
     }
 
     // 256자리 id는 Long 파싱에서 먼저 실패해 503이 된다. 어떤 경우에도 500이 되지 않음을 보장한다.

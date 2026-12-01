@@ -1,8 +1,10 @@
 package org.altair.petgyebu_backend_renewal;
 
 import java.io.IOException;
+import org.altair.petgyebu_backend_renewal.auth.AppleAccountRevoker;
 import org.altair.petgyebu_backend_renewal.auth.SocialIdentityVerifier;
 import org.altair.petgyebu_backend_renewal.common.ApiException;
+import org.altair.petgyebu_backend_renewal.support.FakeAppleAccountRevoker;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.context.TypeExcludeFilter;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -41,6 +43,13 @@ public class LocalDevApplication {
                 }
                 throw ApiException.socialLoginFailed();
             };
+        }
+
+        // 탈퇴 시 Apple 철회도 같은 규칙의 가짜로 대체한다(코드 "ok:<sub>", "unavailable").
+        @Bean
+        @Primary
+        AppleAccountRevoker localFakeAppleAccountRevoker() {
+            return new FakeAppleAccountRevoker();
         }
     }
 

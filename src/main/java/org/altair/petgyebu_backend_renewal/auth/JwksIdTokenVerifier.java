@@ -27,32 +27,36 @@ import org.springframework.security.oauth2.jwt.JwtClaimValidator;
 import org.springframework.security.oauth2.jwt.JwtException;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 
-// Google Sign-In이 발급한 ID 토큰을 구글 공개키(JWKS)로 검증한다. aud는 우리 클라이언트 ID 중 하나여야 한다.
-class GoogleIdTokenVerifier {
+// 공급자(Google·Apple)가 발급한 RS256 ID 토큰을 공급자의 공개키(JWKS)로 검증한다.
+// iss는 허용 발급자 집합에 있고 aud는 우리 클라이언트 ID 중 하나여야 한다.
+class JwksIdTokenVerifier {
 
-    private static final Logger log = LoggerFactory.getLogger(GoogleIdTokenVerifier.class);
-    private static final Set<String> ISSUERS = Set.of("accounts.google.com", "https://accounts.google.com");
+    private static final Logger log = LoggerFactory.getLogger(JwksIdTokenVerifier.class);
 
+    private final String providerName;
     private final List<String> clientIds;
     private final NimbusJwtDecoder decoder;
 
-    GoogleIdTokenVerifier(URI jwkSetUri, List<String> clientIds, Clock clock, Duration connectTimeout,
-            Duration readTimeout) {
+    JwksIdTokenVerifier(String providerName, URI jwkSetUri, Set<String> issuers, List<String> clientIds,
+            Clock clock, Duration connectTimeout, Duration readTimeout) {
+        this.providerName = providerName;
         this.clientIds = List.copyOf(clientIds);
-        this.decoder = NimbusJwtDecoder.withJwkSource(googleKeys(jwkSetUri, connectTimeout, readTimeout))
+        Set<String> allowedIssuers = Set.copyOf(issuers);
+        this.decoder = NimbusJwtDecoder.withJwkSource(providerKeys(providerName, jwkSetUri, connectTimeout, readTimeout))
                 .jwsAlgorithm(SignatureAlgorithm.RS256)
                 .build();
         this.decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
                 JwtConfig.notExpired(clock),
-                new JwtClaimValidator<String>(JwtClaimNames.ISS, ISSUERS::contains),
+                new JwtClaimValidator<String>(JwtClaimNames.ISS, allowedIssuers::contains),
                 new JwtClaimValidator<List<String>>(JwtClaimNames.AUD,
                         aud -> aud != null && aud.stream().anyMatch(this.clientIds::contains))));
     }
 
     // Nimbus 기본 캐시(5분)와 재조회 제한(30초에 최대 두 번)을 쓴다. 모르는 kid가 오면 한 번 다시 가져오고(키 교체 대응),
     // 제한에 걸리면 방금 받은 키 목록에 없는 kid이므로 일치하는 키 없음(401)으로 본다.
-    // 캐시 자체를 못 채운 경우(구글 장애)는 그대로 예외를 던져 503이 된다.
-    private static JWKSource<SecurityContext> googleKeys(URI jwkSetUri, Duration connectTimeout, Duration readTimeout) {
+    // 캐시 자체를 못 채운 경우(공급자 장애)는 그대로 예외를 던져 503이 된다.
+    private static JWKSource<SecurityContext> providerKeys(String providerName, URI jwkSetUri, Duration connectTimeout,
+            Duration readTimeout) {
         JWKSetSource<SecurityContext> keySets;
         try {
             // build()는 장애 조치(failover)를 설정하지 않으면 JWKSetBasedJWKSource를 돌려준다.
@@ -62,7 +66,7 @@ class GoogleIdTokenVerifier {
                             JWKSourceBuilder.DEFAULT_HTTP_SIZE_LIMIT))
                     .build()).getJWKSetSource();
         } catch (MalformedURLException e) {
-            throw new IllegalArgumentException("Invalid Google JWKS URI", e);
+            throw new IllegalArgumentException("Invalid " + providerName + " JWKS URI", e);
         }
         return (selector, context) -> {
             long now = System.currentTimeMillis();
@@ -87,10 +91,10 @@ class GoogleIdTokenVerifier {
         try {
             return decoder.decode(idToken).getSubject();
         } catch (BadJwtException e) {
-            log.warn("Google ID token rejected: {}", e.getClass().getSimpleName());
+            log.warn("{} ID token rejected: {}", providerName, e.getClass().getSimpleName());
             throw ApiException.socialLoginFailed();
         } catch (JwtException e) {
-            log.warn("Google ID token check unavailable: {}", e.getClass().getSimpleName());
+            log.warn("{} ID token check unavailable: {}", providerName, e.getClass().getSimpleName());
             throw ApiException.socialLoginUnavailable();
         }
     }

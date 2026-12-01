@@ -44,6 +44,7 @@ class SocialLoginApiTests {
         registry.add("petgyebu.social.kakao.app-id", () -> "123");
         registry.add("petgyebu.social.kakao.base-url", () -> kakao.uri().toString());
         registry.add("petgyebu.social.google.client-ids", () -> "");
+        registry.add("petgyebu.social.apple.client-id", () -> "");
     }
 
     @AfterAll
@@ -82,6 +83,18 @@ class SocialLoginApiTests {
     @Test
     void unconfiguredGoogleIs503() throws Exception {
         login("google", "id-token").andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("SOCIAL_LOGIN_UNAVAILABLE"));
+    }
+
+    @Test
+    void unconfiguredAppleIs503() throws Exception {
+        login("apple", "id-token").andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("SOCIAL_LOGIN_UNAVAILABLE"));
+    }
+
+    @Test
+    void unconfiguredDemoIs503() throws Exception {
+        login("demo", "anything").andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code").value("SOCIAL_LOGIN_UNAVAILABLE"));
     }
 

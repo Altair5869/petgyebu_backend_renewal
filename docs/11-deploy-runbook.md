@@ -1,6 +1,6 @@
 # 배포 절차: Cloud Run + Supabase Free
 
-- 갱신: 2026-10-26
+- 갱신: 2026-12-01
 - 기준: [인프라·기술 스택](05-infra-stack.md) 5절의 단계별 배포
 - 상태: 저장소 준비(`Dockerfile`, `.github/workflows/deploy.yml`)와 계정 설정 절차. 이 문서만으로 배포 완료를 뜻하지 않는다.
 
@@ -43,10 +43,13 @@ gcloud iam service-accounts create petgyebu-deploy  # GitHub Actions 배포용
 RUN_SA=petgyebu-run@$PROJECT_ID.iam.gserviceaccount.com
 DEPLOY_SA=petgyebu-deploy@$PROJECT_ID.iam.gserviceaccount.com
 
+# 비밀값은 서울 리전에만 복제한다(user-managed). 지정하지 않으면 자동(전 세계) 복제로 만들어진다.
 # 운영 JWT 키는 새로 만든다. 로컬 키를 재사용하지 않는다.
-openssl rand -base64 32 | tr -d '\n' | gcloud secrets create petgyebu-jwt-secret --data-file=-
+openssl rand -base64 32 | tr -d '\n' | gcloud secrets create petgyebu-jwt-secret --data-file=- \
+  --replication-policy=user-managed --locations="$REGION"
 # Supabase DB 비밀번호: 실행 후 붙여 넣고 Enter, Ctrl-D
-gcloud secrets create petgyebu-db-password --data-file=-
+gcloud secrets create petgyebu-db-password --data-file=- \
+  --replication-policy=user-managed --locations="$REGION"
 
 for s in petgyebu-jwt-secret petgyebu-db-password; do
   gcloud secrets add-iam-policy-binding "$s" \
@@ -90,17 +93,95 @@ gcloud iam service-accounts add-iam-policy-binding "$DEPLOY_SA" --role=roles/iam
 | `SPRING_DATASOURCE_URL` | 1절의 Session pooler JDBC URL |
 | `SPRING_DATASOURCE_USERNAME` | `postgres.<project-ref>` |
 | `PETGYEBU_KAKAO_APP_ID` | 카카오 앱 ID(공개 값) |
+| `PETGYEBU_APPLE_CLIENT_ID` | Apple 클라이언트 ID = 앱 번들 ID `com.altair.petgyebu`(공개 값) |
 | `PETGYEBU_GOOGLE_CLIENT_IDS` | 구글 클라이언트 ID 목록(공개 값). 여러 개면 쉼표를 `\,`로 적는다(예: `id1\,id2`). 배포 액션은 쉼표를 변수 구분자로 읽고, 값을 따옴표로 감싸면 따옴표까지 값에 들어간다 |
 
 ## 6. 배포와 확인
 
 - `main`에서 `v*` 태그를 push하거나 Actions의 Deploy를 `main`에서 수동 실행한다. 워크플로는 테스트 → 이미지 빌드·push → Cloud Run 배포 순서다.
-- 설정: 1 vCPU·1GiB, startup CPU boost, 최소 인스턴스 0·최대 2, 인스턴스당 Hikari 풀 3, 연결 대기 시간 5초(`application.yaml`의 `connection-timeout`; 풀이 모두 사용 중이면 5초 뒤 공통 `500 INTERNAL_ERROR`). 새 리비전으로 넘어가는 동안에는 이전 리비전 인스턴스도 떠 있어 연결이 최대 12개까지 늘 수 있다. Supabase Free의 연결 한도와 `pg_dump` 같은 운영 연결을 합쳐 넘지 않게 한다. 앱이 시작할 때 Flyway가 스키마를 적용한다.
+- 설정: 1 vCPU·1GiB, startup CPU boost, 최소 인스턴스 1·최대 2(콜드 스타트가 약 11초라 앱의 10초 시간 초과보다 길어 1개를 항상 켜 둔다. 대기 비용은 서울 Tier 2 기준 월 약 2만 5천 원), 인스턴스당 Hikari 풀 3, 연결 대기 시간 5초(`application.yaml`의 `connection-timeout`; 풀이 모두 사용 중이면 5초 뒤 공통 `500 INTERNAL_ERROR`). 새 리비전으로 넘어가는 동안에는 이전 리비전 인스턴스도 떠 있어 연결이 최대 12개까지 늘 수 있다. Supabase Free의 연결 한도와 `pg_dump` 같은 운영 연결을 합쳐 넘지 않게 한다. 앱이 시작할 때 Flyway가 스키마를 적용한다.
 - 배포 뒤 서비스 URL(`https://petgyebu-backend-....run.app`)로 확인한다.
   - 토큰 없이 `GET /api/v1/home` → 401
-  - 엉터리 credential로 `POST /api/v1/auth/login/kakao`·`google` → 401 `SOCIAL_LOGIN_FAILED`(503이면 공급자 ID 설정 누락)
+  - 엉터리 credential로 `POST /api/v1/auth/login/kakao`·`google`·`apple` → 401 `SOCIAL_LOGIN_FAILED`(503이면 공급자 ID 설정 누락)
   - 앱 운영 빌드의 API 주소를 서비스 URL로 바꿔 로그인 → 펫 → 예산 → 홈을 확인한다.
 - 되돌리기: Cloud Run 콘솔에서 이전 리비전으로 트래픽을 옮긴다. 마이그레이션이 추가된 배포는 이전 리비전과 스키마 호환을 먼저 확인한다.
+
+## 6-1. Sign in with Apple 설정 (F-M01)
+
+설정 값 4개(모두 Cloud Run 환경 변수·Secret이며 앱 시작 시 읽는다).
+
+| 이름 | 성격 | 값 |
+| --- | --- | --- |
+| `PETGYEBU_APPLE_CLIENT_ID` | 공개 | 번들 ID `com.altair.petgyebu`. identity token의 `aud` 확인에 쓴다. 없으면 Apple 로그인은 `503 SOCIAL_LOGIN_UNAVAILABLE` |
+| `PETGYEBU_APPLE_TEAM_ID` | 공개 | Apple Developer 팀 ID |
+| `PETGYEBU_APPLE_KEY_ID` | 공개 | Sign in with Apple 키의 Key ID |
+| `PETGYEBU_APPLE_PRIVATE_KEY` | **비밀** | `.p8` 파일 내용(PEM). Secret Manager에만 둔다 |
+
+`PETGYEBU_APPLE_PRIVATE_KEY`에는 실제 줄바꿈이 있어야 한다. `\n` 이스케이프로 붙여 넣지 않고 `.p8` 파일에서 바로 만든다. PEM이 깨져 있으면 앱 시작이 실패하고, 값이 비어 있으면 앱은 뜨지만 Apple 사용자 탈퇴만 `503`이다.
+
+```sh
+# 3절의 다른 비밀과 같이 서울 단일 복제. 파일은 만든 뒤 저장소 밖 안전한 곳에만 보관한다.
+gcloud secrets create petgyebu-apple-private-key --data-file=AuthKey_XXXX.p8 \
+  --replication-policy=user-managed --locations="$REGION"
+gcloud secrets add-iam-policy-binding petgyebu-apple-private-key \
+  --member="serviceAccount:$RUN_SA" --role=roles/secretmanager.secretAccessor
+```
+
+### 승인 뒤 별도 작업 체크리스트 (아직 하지 않음)
+
+Apple Developer Program 승인 전이라 아래는 모두 미완료다. 이 PR의 `deploy.yml`은 `PETGYEBU_APPLE_CLIENT_ID`만 넘기며, 존재하지 않는 Secret을 `secrets:`에 참조하면 배포가 실패하므로 나머지는 아래 4번에서 추가한다.
+
+- [ ] 1. App ID `com.altair.petgyebu`에 Sign in with Apple capability를 켠다.
+- [ ] 2. Sign in with Apple 키(`.p8`)를 만들고 Key ID·Team ID를 기록한다.
+- [ ] 3. 위 명령으로 Secret Manager에 `petgyebu-apple-private-key`를 만들고, GitHub `production` 변수 `PETGYEBU_APPLE_CLIENT_ID`(`com.altair.petgyebu`)·`PETGYEBU_APPLE_TEAM_ID`·`PETGYEBU_APPLE_KEY_ID`를 추가한다.
+- [ ] 4. `deploy.yml`에 `env_vars`(`PETGYEBU_APPLE_TEAM_ID`, `PETGYEBU_APPLE_KEY_ID`)와 `secrets`(`PETGYEBU_APPLE_PRIVATE_KEY=petgyebu-apple-private-key:latest`)를 추가하는 PR을 보내 배포한다.
+- [ ] 5. 실제 기기에서 Apple 로그인 → 펫·예산 → 탈퇴(재인증)를 진행하고, 탈퇴 뒤 iPhone 설정 → Apple 계정 → 로그인 및 보안 → "Apple로 로그인" 목록에서 Petgyebu가 사라졌는지 확인한다.
+
+## 6-2. 스토어 심사용 로그인 설정 (F-M01)
+
+스토어 심사자가 소셜 계정 없이 들어올 수 있게 `POST /api/v1/auth/login/demo`를 둔다. `credential`이 비밀번호이며 맞으면 고정 사용자 `(DEMO, reviewer)`로 로그인한다. 앱 업데이트마다 다시 심사를 받으므로 경로는 계속 켜 둔다.
+
+| 이름 | 성격 | 값 |
+| --- | --- | --- |
+| `PETGYEBU_DEMO_PASSWORD` | **비밀** | 24자 이상 무작위 값. 비어 있으면 `503 SOCIAL_LOGIN_UNAVAILABLE`(경로 꺼짐), 1~23자면 앱 시작이 실패한다 |
+
+비밀번호는 사람이 정하지 않고 무작위로 만든다. `openssl rand -base64 24`는 32자를 만든다. 값은 파이프로 바로 Secret에 넣어 파일이나 화면에 남기지 않는다(3절의 다른 비밀과 같이 서울 단일 복제).
+
+```sh
+openssl rand -base64 24 | tr -d '\n' | gcloud secrets create petgyebu-demo-password --data-file=- \
+  --replication-policy=user-managed --locations="$REGION"
+gcloud secrets add-iam-policy-binding petgyebu-demo-password \
+  --member="serviceAccount:$RUN_SA" --role=roles/secretmanager.secretAccessor
+# 길이만 확인한다(32가 나와야 한다). 값은 찍지 않는다.
+gcloud secrets versions access latest --secret=petgyebu-demo-password | wc -c
+```
+
+심사 메모에 붙일 값은 입력할 때 클립보드로 꺼낸다. 붙여 넣은 뒤 클립보드를 비운다.
+
+```sh
+gcloud secrets versions access latest --secret=petgyebu-demo-password | pbcopy
+# 심사 메모에 붙여 넣은 뒤
+pbcopy < /dev/null
+```
+
+**배포 반영.** `deploy.yml`의 `secrets:`에 `PETGYEBU_DEMO_PASSWORD=petgyebu-demo-password:latest`가 있다(2026-12-01 Secret 생성 뒤 추가). 존재하지 않는 Secret을 참조하면 배포가 실패하므로 새 환경에서는 Secret을 먼저 만든다.
+
+**교체.** Secret에 새 버전을 추가하고(`openssl rand -base64 24 | tr -d '\n' | gcloud secrets versions add petgyebu-demo-password --data-file=-`) 다시 배포한다(`deploy.yml`이 `:latest`로 참조하므로 새 버전이 다음 배포 때 적용된다). 이미 로그인된 데모 세션은 리프레시 토큰이 끝날 때까지 이어진다. 데모 계정에는 실제 사용자 데이터가 없으므로 받아들인다. 새 비밀번호로 심사 메모도 고친다.
+
+**끄기.** `deploy.yml`의 `secrets:`에서 항목을 빼는 것만으로는 꺼지지 않는다. 배포 액션(`google-github-actions/deploy-cloudrun` v3.0.1)의 `secrets_update_strategy` 기본값이 `merge`(이 저장소는 지정하지 않음, 액션의 `action.yml`로 확인)라 빠진 Secret 참조가 Cloud Run 서비스에 남기 때문이다. 둘 다 한다.
+
+```sh
+gcloud run services update petgyebu-backend --region="$REGION" --remove-secrets=PETGYEBU_DEMO_PASSWORD
+```
+
+그리고 `deploy.yml`의 항목도 빼서 다음 배포가 다시 붙이지 않게 한다. 환경 변수가 없으면 `503 SOCIAL_LOGIN_UNAVAILABLE`이다.
+
+**심사 메모 예시.** 아래 `<심사용 비밀번호>`를 위 방법으로 꺼낸 값으로 바꿔 입력한다. 실제 값은 이 저장소·문서·앱 코드에 쓰지 않는다.
+
+- App Store Connect → App Review Information → 메모: `로그인 화면 아래로 스크롤해 '심사용 로그인'을 누르고 비밀번호를 입력하세요. 비밀번호: <심사용 비밀번호>`
+- Google Play Console 앱 액세스(메뉴 경로는 콘솔에서 확인 필요): `로그인 화면 아래로 스크롤해 '심사용 로그인'을 누르고 비밀번호를 입력하세요. 비밀번호: <심사용 비밀번호>`
+
+두 심사자가 동시에 쓰면 먼저 로그인한 쪽이 로그아웃된다(한 활성 로그인 규칙). 데모 사용자가 탈퇴하면 다시 로그인할 때 새 사용자가 만들어진다.
 
 ## 7. 백업
 

@@ -76,7 +76,7 @@ class AuthApiTests {
 
     @Test
     void loginValidatesInput() throws Exception {
-        login("apple", "ok:x")
+        login("naver", "ok:x")
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
                 .andExpect(jsonPath("$.fields[0].field").value("provider"));

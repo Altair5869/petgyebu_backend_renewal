@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -136,6 +137,15 @@ class UserApiTests {
 
         assertThat(counts(1)).containsExactly(0, 0, 0, 0);
         assertThat(counts(2)).containsExactly(1, 2, 1, 1);
+    }
+
+    @Test
+    void tossUserLogsInAndWithdrawsWithoutBody() throws Exception {
+        String access = accessToken(login("toss", "ok:toss-1"));
+
+        me(access).andExpect(status().isOk()).andExpect(jsonPath("$.provider").value("TOSS"));
+        withdraw(access).andExpect(status().isNoContent()).andExpect(content().string(""));
+        expectUnauthorized(me(access));
     }
 
     // 회귀 방지용: 래치로 출발만 맞추며 트랜잭션이 실제로 겹친다는 보장은 없다.

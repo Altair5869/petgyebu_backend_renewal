@@ -1,9 +1,18 @@
 package org.altair.petgyebu_backend_renewal.auth;
 
+import java.io.IOException;
+import java.net.HttpURLConnection;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
 import java.util.Set;
+import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLSocketFactory;
+import org.springframework.boot.ssl.SslBundle;
+import org.springframework.boot.ssl.pem.PemSslStoreBundle;
+import org.springframework.boot.ssl.pem.PemSslStoreDetails;
+import org.springframework.http.client.ClientHttpRequestFactory;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -46,6 +55,29 @@ public class SocialLoginConfig {
                 new JwksIdTokenVerifier("Google", properties.google().jwkSetUri(),
                         Set.of("accounts.google.com", "https://accounts.google.com"), properties.google().clientIds(),
                         clock, CONNECT_TIMEOUT, READ_TIMEOUT),
-                appleIdTokenVerifier, new DemoCredentialVerifier(properties.demo().password()));
+                appleIdTokenVerifier, new DemoCredentialVerifier(properties.demo().password()),
+                new TossAnonKeyVerifier(properties.toss().baseUrl(), tossRequestFactory(properties.toss())));
+    }
+
+    // 인라인 PEM 인증서·개인 키로 mTLS 요청 팩터리를 만든다. 설정이 없으면 null(503), PEM이 잘못되면 예외로 기동을 멈춘다.
+    static ClientHttpRequestFactory tossRequestFactory(SocialLoginProperties.Toss toss) {
+        if (!toss.configured()) {
+            return null;
+        }
+        SslBundle bundle = SslBundle.of(new PemSslStoreBundle(
+                PemSslStoreDetails.forCertificate(toss.certificate()).withPrivateKey(toss.privateKey()), null));
+        SSLSocketFactory socketFactory = bundle.createSslContext().getSocketFactory();
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory() {
+            @Override
+            protected void prepareConnection(HttpURLConnection connection, String httpMethod) throws IOException {
+                if (connection instanceof HttpsURLConnection https) {
+                    https.setSSLSocketFactory(socketFactory);
+                }
+                super.prepareConnection(connection, httpMethod);
+            }
+        };
+        factory.setConnectTimeout(CONNECT_TIMEOUT);
+        factory.setReadTimeout(READ_TIMEOUT);
+        return factory;
     }
 }

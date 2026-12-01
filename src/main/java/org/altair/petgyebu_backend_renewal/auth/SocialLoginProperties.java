@@ -8,7 +8,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 // 카카오 앱 ID와 구글·애플 클라이언트 ID는 공개 값이다. 애플 private key만 비밀값이다. 비어 있으면 해당 공급자 로그인은 503이다.
 @ConfigurationProperties("petgyebu.social")
 public record SocialLoginProperties(@DefaultValue Kakao kakao, @DefaultValue Google google,
-        @DefaultValue Apple apple, @DefaultValue Demo demo) {
+        @DefaultValue Apple apple, @DefaultValue Demo demo, @DefaultValue Toss toss) {
 
     public record Kakao(String appId, @DefaultValue("https://kapi.kakao.com") URI baseUrl) {
 
@@ -58,6 +58,26 @@ public record SocialLoginProperties(@DefaultValue Kakao kakao, @DefaultValue Goo
         @Override
         public String toString() {
             return "Demo[]";
+        }
+    }
+
+    // 앱인토스 파트너 API mTLS 클라이언트 인증서(PEM)와 개인 키(비밀값). 둘 다 있어야 TOSS 로그인이 동작하고, 아니면 503이다.
+    public record Toss(String certificate, String privateKey,
+            @DefaultValue("https://apps-in-toss-api.toss.im") URI baseUrl) {
+
+        public Toss {
+            certificate = certificate == null ? "" : certificate.strip();
+            privateKey = privateKey == null ? "" : privateKey.strip();
+        }
+
+        public boolean configured() {
+            return !certificate.isEmpty() && !privateKey.isEmpty();
+        }
+
+        // 기본 toString은 인증서와 개인 키를 그대로 출력하므로 로그에 새지 않게 뺀다.
+        @Override
+        public String toString() {
+            return "Toss[baseUrl=" + baseUrl + "]";
         }
     }
 }

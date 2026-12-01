@@ -22,10 +22,10 @@ class TossAnonKeyVerifier {
     private record Success(String anonKey) {
     }
 
-    private record Error(String errorCode) {
+    private record ExchangeError(String errorCode) {
     }
 
-    private record ExchangeResponse(String resultType, Success success, Error error) {
+    private record ExchangeResponse(String resultType, Success success, ExchangeError error) {
     }
 
     private final RestClient client;

@@ -1,7 +1,7 @@
 package org.altair.petgyebu_backend_renewal.auth;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 import java.io.IOException;
 import java.net.URI;
@@ -31,9 +31,25 @@ class SocialLoginConfigTests {
     }
 
     @Test
-    void garbagePemFailsFastWithoutLeakingSecrets() {
-        var toss = new SocialLoginProperties.Toss("not-a-cert-SECRET", "not-a-key-SECRET", BASE);
-
-        assertThatThrownBy(() -> SocialLoginConfig.tossRequestFactory(toss)).isInstanceOf(RuntimeException.class);
+    void invalidPemFailsFastWithoutLeakingSecretsInAnyCause() throws IOException {
+        String cert = pem("cert.pem");
+        String truncatedKey = "-----BEGIN PRIVATE KEY-----\nSECRETBODYTRUNCATED";
+        String brokenBody = "-----BEGIN PRIVATE KEY-----\nSECRETBROKENBODY!!!\n-----END PRIVATE KEY-----";
+        String[][] cases = {
+                {cert, "no-header-SECRETKEY"},
+                {"no-header-SECRETCERT", pem("key.pem")},
+                {cert, truncatedKey},
+                {cert, brokenBody},
+                {"-----BEGIN CERTIFICATE-----\nSECRETBROKENCERT!!!\n-----END CERTIFICATE-----", pem("key.pem")},
+        };
+        for (String[] c : cases) {
+            var toss = new SocialLoginProperties.Toss(c[0], c[1], BASE);
+            Throwable thrown = catchThrowable(() -> SocialLoginConfig.tossRequestFactory(toss));
+            assertThat(thrown).isInstanceOf(IllegalStateException.class);
+            for (Throwable t = thrown; t != null; t = t.getCause()) {
+                assertThat(String.valueOf(t.getMessage())).doesNotContain("SECRET");
+                assertThat(t.toString()).doesNotContain("SECRET");
+            }
+        }
     }
 }

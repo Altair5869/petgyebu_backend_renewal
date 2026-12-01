@@ -9,6 +9,7 @@ import java.util.Set;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLSocketFactory;
 import org.springframework.boot.ssl.SslBundle;
+import org.springframework.boot.ssl.pem.PemContent;
 import org.springframework.boot.ssl.pem.PemSslStoreBundle;
 import org.springframework.boot.ssl.pem.PemSslStoreDetails;
 import org.springframework.http.client.ClientHttpRequestFactory;
@@ -64,9 +65,19 @@ public class SocialLoginConfig {
         if (!toss.configured()) {
             return null;
         }
-        SslBundle bundle = SslBundle.of(new PemSslStoreBundle(
-                PemSslStoreDetails.forCertificate(toss.certificate()).withPrivateKey(toss.privateKey()), null));
-        SSLSocketFactory socketFactory = bundle.createSslContext().getSocketFactory();
+        // PEM 헤더·푸터가 없는 값은 Spring이 파일 경로로 읽으려 하고 예외 메시지에 값을 그대로 담으므로 먼저 막는다.
+        if (!PemContent.isPresentInText(toss.certificate()) || !PemContent.isPresentInText(toss.privateKey())) {
+            throw new IllegalStateException("Invalid Toss mTLS certificate or private key PEM");
+        }
+        SSLSocketFactory socketFactory;
+        try {
+            SslBundle bundle = SslBundle.of(new PemSslStoreBundle(
+                    PemSslStoreDetails.forCertificate(toss.certificate()).withPrivateKey(toss.privateKey()), null));
+            socketFactory = bundle.createSslContext().getSocketFactory();
+        } catch (RuntimeException e) {
+            // cause 체인에도 비밀값이 남을 수 있어 cause 없이 다시 던진다.
+            throw new IllegalStateException("Invalid Toss mTLS certificate or private key PEM");
+        }
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory() {
             @Override
             protected void prepareConnection(HttpURLConnection connection, String httpMethod) throws IOException {

@@ -1,6 +1,9 @@
 package org.altair.petgyebu_backend_renewal.auth;
 
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import org.altair.petgyebu_backend_renewal.common.CorsProperties;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -15,11 +18,14 @@ import org.springframework.security.oauth2.server.resource.web.BearerTokenResolv
 import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
 import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.security.web.util.matcher.OrRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
 
 @Configuration(proxyBeanMethods = false)
+@EnableConfigurationProperties(CorsProperties.class)
 public class SecurityConfig {
 
     // ApiException.unauthorized()와 같은 본문. 필터 단계 오류는 컨트롤러 예외 처리기를 거치지 않는다.
@@ -43,7 +49,12 @@ public class SecurityConfig {
 
     @Bean
     SecurityFilterChain apiSecurity(HttpSecurity http, JwtDecoder jwtDecoder,
-            SessionCheckingJwtConverter sessionCheckingJwtConverter) throws Exception {
+            SessionCheckingJwtConverter sessionCheckingJwtConverter, CorsProperties corsProperties)
+            throws Exception {
+        // CORS 필터는 인증 필터보다 앞서 preflight(OPTIONS)에 인증 없이 응답한다. 허용 Origin이 없으면 등록하지 않는다.
+        if (!corsProperties.allowedOrigins().isEmpty()) {
+            http.cors(cors -> cors.configurationSource(corsSource(corsProperties)));
+        }
         http
                 .csrf(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable)
@@ -61,5 +72,16 @@ public class SecurityConfig {
                 .exceptionHandling(exceptions -> exceptions.authenticationEntryPoint(UNAUTHORIZED_JSON))
                 .addFilterBefore(new UnhandledFilterErrorJson(), BearerTokenAuthenticationFilter.class);
         return http.build();
+    }
+
+    private static UrlBasedCorsConfigurationSource corsSource(CorsProperties properties) {
+        CorsConfiguration configuration = new CorsConfiguration();
+        configuration.setAllowedOrigins(properties.allowedOrigins());
+        configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
+        configuration.setAllowedHeaders(List.of("Authorization", "Content-Type", "Idempotency-Key"));
+        configuration.setAllowCredentials(false);
+        UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+        source.registerCorsConfiguration("/api/v1/**", configuration);
+        return source;
     }
 }

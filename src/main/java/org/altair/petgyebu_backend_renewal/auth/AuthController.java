@@ -57,7 +57,7 @@ public class AuthController {
     @PostMapping("/login/{provider}")
     TokenResponse login(@PathVariable String provider, @Valid @RequestBody LoginRequest request) {
         Provider parsed = Provider.from(provider)
-                .orElseThrow(() -> ApiException.invalidRequest("provider", "kakao 또는 google만 지원합니다."));
+                .orElseThrow(() -> ApiException.invalidRequest("provider", "kakao, google, apple, demo만 지원합니다."));
         return TokenResponse.of(auth.login(parsed, request.credential()));
     }
 

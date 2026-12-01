@@ -46,6 +46,6 @@ public class SocialLoginConfig {
                 new JwksIdTokenVerifier("Google", properties.google().jwkSetUri(),
                         Set.of("accounts.google.com", "https://accounts.google.com"), properties.google().clientIds(),
                         clock, CONNECT_TIMEOUT, READ_TIMEOUT),
-                appleIdTokenVerifier);
+                appleIdTokenVerifier, new DemoCredentialVerifier(properties.demo().password()));
     }
 }

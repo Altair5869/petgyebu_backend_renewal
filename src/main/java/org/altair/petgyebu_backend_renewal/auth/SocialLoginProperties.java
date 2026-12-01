@@ -8,7 +8,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 // 카카오 앱 ID와 구글·애플 클라이언트 ID는 공개 값이다. 애플 private key만 비밀값이다. 비어 있으면 해당 공급자 로그인은 503이다.
 @ConfigurationProperties("petgyebu.social")
 public record SocialLoginProperties(@DefaultValue Kakao kakao, @DefaultValue Google google,
-        @DefaultValue Apple apple) {
+        @DefaultValue Apple apple, @DefaultValue Demo demo) {
 
     public record Kakao(String appId, @DefaultValue("https://kapi.kakao.com") URI baseUrl) {
 
@@ -44,6 +44,20 @@ public record SocialLoginProperties(@DefaultValue Kakao kakao, @DefaultValue Goo
         public String toString() {
             return "Apple[clientId=" + clientId + ", jwkSetUri=" + jwkSetUri + ", baseUrl=" + baseUrl
                     + ", teamId=" + teamId + ", keyId=" + keyId + "]";
+        }
+    }
+
+    // 스토어 심사용 데모 로그인 비밀번호(비밀값). 비어 있으면 데모 로그인은 503이다.
+    public record Demo(String password) {
+
+        public Demo {
+            password = password == null ? "" : password.strip();
+        }
+
+        // 기본 toString은 password를 그대로 출력하므로 로그에 새지 않게 뺀다.
+        @Override
+        public String toString() {
+            return "Demo[]";
         }
     }
 }

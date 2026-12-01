@@ -1,6 +1,6 @@
 # 배포 절차: Cloud Run + Supabase Free
 
-- 갱신: 2026-11-30
+- 갱신: 2026-12-01
 - 기준: [인프라·기술 스택](05-infra-stack.md) 5절의 단계별 배포
 - 상태: 저장소 준비(`Dockerfile`, `.github/workflows/deploy.yml`)와 계정 설정 절차. 이 문서만으로 배포 완료를 뜻하지 않는다.
 
@@ -136,6 +136,48 @@ Apple Developer Program 승인 전이라 아래는 모두 미완료다. 이 PR�
 - [ ] 3. 위 명령으로 Secret Manager에 `petgyebu-apple-private-key`를 만들고, GitHub `production` 변수 `PETGYEBU_APPLE_CLIENT_ID`(`com.altair.petgyebu`)·`PETGYEBU_APPLE_TEAM_ID`·`PETGYEBU_APPLE_KEY_ID`를 추가한다.
 - [ ] 4. `deploy.yml`에 `env_vars`(`PETGYEBU_APPLE_TEAM_ID`, `PETGYEBU_APPLE_KEY_ID`)와 `secrets`(`PETGYEBU_APPLE_PRIVATE_KEY=petgyebu-apple-private-key:latest`)를 추가하는 PR을 보내 배포한다.
 - [ ] 5. 실제 기기에서 Apple 로그인 → 펫·예산 → 탈퇴(재인증)를 진행하고, 탈퇴 뒤 iPhone 설정 → Apple 계정 → 로그인 및 보안 → "Apple로 로그인" 목록에서 Petgyebu가 사라졌는지 확인한다.
+
+## 6-2. 스토어 심사용 로그인 설정 (F-M01)
+
+스토어 심사자가 소셜 계정 없이 들어올 수 있게 `POST /api/v1/auth/login/demo`를 둔다. `credential`이 비밀번호이며 맞으면 고정 사용자 `(DEMO, reviewer)`로 로그인한다. 앱 업데이트마다 다시 심사를 받으므로 경로는 계속 켜 둔다.
+
+| 이름 | 성격 | 값 |
+| --- | --- | --- |
+| `PETGYEBU_DEMO_PASSWORD` | **비밀** | 24자 이상 무작위 값. 비어 있으면 `503 SOCIAL_LOGIN_UNAVAILABLE`(경로 꺼짐), 1~23자면 앱 시작이 실패한다 |
+
+비밀번호는 사람이 정하지 않고 무작위로 만든다. `openssl rand -base64 24`는 32자를 만든다. 임시 파일로 Secret을 만든 뒤 파일은 바로 지운다. 심사 메모용 값은 지우기 전에 복사해 두거나, 지운 뒤에는 `gcloud secrets versions access latest --secret=petgyebu-demo-password`로 다시 꺼낸다(3절의 다른 비밀과 같이 서울 단일 복제).
+
+```sh
+# 저장소 밖 임시 파일에 본인만 읽을 수 있게 만든다. 값은 화면에 찍지 않는다.
+umask 077
+DEMO_PW_FILE="$(mktemp "${TMPDIR:-/tmp}/demo-password.XXXXXX")"
+openssl rand -base64 24 | tr -d '\n' > "$DEMO_PW_FILE"
+gcloud secrets create petgyebu-demo-password --data-file="$DEMO_PW_FILE" \
+  --replication-policy=user-managed --locations="$REGION"
+gcloud secrets add-iam-policy-binding petgyebu-demo-password \
+  --member="serviceAccount:$RUN_SA" --role=roles/secretmanager.secretAccessor
+# 심사 메모에 붙일 값은 파일을 열어 복사한 뒤(화면에 남기지 않는다) 파일을 지운다
+rm -f "$DEMO_PW_FILE"
+```
+
+**배포 반영.** `deploy.yml`의 `secrets:`에 `PETGYEBU_DEMO_PASSWORD=petgyebu-demo-password:latest`를 추가하는 일은 Secret을 만든 뒤 별도 PR로 한다. 존재하지 않는 Secret을 참조하면 배포가 실패한다.
+
+**교체.** Secret에 새 버전을 추가하고(`openssl rand -base64 24 | tr -d '\n' | gcloud secrets versions add petgyebu-demo-password --data-file=-`) 다시 배포한다(`deploy.yml`이 `:latest`로 참조하므로 새 버전이 다음 배포 때 적용된다). 이미 로그인된 데모 세션은 리프레시 토큰이 끝날 때까지 이어진다. 데모 계정에는 실제 사용자 데이터가 없으므로 받아들인다. 새 비밀번호로 심사 메모도 고친다.
+
+**끄기.** `deploy.yml`의 `secrets:`에서 항목을 빼는 것만으로는 꺼지지 않는다. 배포 액션(`google-github-actions/deploy-cloudrun` v3.0.1)의 `secrets_update_strategy` 기본값이 `merge`(이 저장소는 지정하지 않음, 액션의 `action.yml`로 확인)라 빠진 Secret 참조가 Cloud Run 서비스에 남기 때문이다. 둘 다 한다.
+
+```sh
+gcloud run services update petgyebu-backend --region="$REGION" --remove-secrets=PETGYEBU_DEMO_PASSWORD
+```
+
+그리고 `deploy.yml`의 항목도 빼서 다음 배포가 다시 붙이지 않게 한다. 환경 변수가 없으면 `503 SOCIAL_LOGIN_UNAVAILABLE`이다.
+
+**심사 메모 예시.** 아래 `<심사용 비밀번호>`를 위 파일의 값으로 바꿔 입력한다. 실제 값은 이 저장소·문서·앱 코드에 쓰지 않는다.
+
+- App Store Connect → App Review Information → 메모: `로그인 화면 아래 '심사용 로그인'을 누르고 비밀번호를 입력하세요. 비밀번호: <심사용 비밀번호>`
+- Google Play Console 앱 액세스(메뉴 경로는 콘솔에서 확인 필요): `로그인 화면 아래 '심사용 로그인'을 누르고 비밀번호를 입력하세요. 비밀번호: <심사용 비밀번호>`
+
+두 심사자가 동시에 쓰면 먼저 로그인한 쪽이 로그아웃된다(한 활성 로그인 규칙). 데모 사용자가 탈퇴하면 다시 로그인할 때 새 사용자가 만들어진다.
 
 ## 7. 백업
 

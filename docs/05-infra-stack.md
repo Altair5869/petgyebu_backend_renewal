@@ -26,14 +26,14 @@ PostgreSQL 16 (users · expenses · monthly_budgets)
 | 요청 본문 바인딩 | Jackson 3, `org.openapitools:jackson-databind-nullable` | 지출 PATCH 본문의 "생략/null/값" 구분용 `JsonNullable`을 쓴다(Boot가 모듈을 자동 등록). 정수·문자열 필드는 느슨한 변환("5000", 1.5, 1e3, 숫자→문자열)을 거부하도록 `JacksonConfig`에서 엄격하게 설정한다. |
 | 데이터 접근 | Spring Data JDBC, PostgreSQL 16 | JDBC 의존성이 있다. 사용자·월 지출 행은 명시적 쿼리로 조회하고 합계·카테고리 집계는 애플리케이션에서 계산한다. JPA·QueryDSL은 도입하지 않는다. |
 | 스키마 | Flyway, PostgreSQL용 Flyway 모듈 | 의존성이 있다. 세 논리 테이블과 제약·인덱스는 마이그레이션으로 관리한다. 앱 실행 시 자동 스키마 생성에 맡기지 않는다. |
-| 설정·비밀값 | `application.yaml`, 환경 변수 | 설정 파일은 저장소에 있다. DB 접속 정보·토큰 서명 키·소셜 인증 비밀값은 소스와 로그에 남기지 않는다. 토큰 서명 키는 `PETGYEBU_JWT_SECRET`(32바이트 이상, `openssl rand -base64 32`처럼 무작위로 생성한 값이며 사람이 정한 문자열은 쓰지 않는다)으로 주입하며 없으면 앱이 시작되지 않는다. 카카오 앱 ID(PETGYEBU_KAKAO_APP_ID)와 구글 클라이언트 ID 목록(PETGYEBU_GOOGLE_CLIENT_IDS, 쉼표 구분)은 공개 값이며 비어 있으면 해당 공급자 로그인이 503이다. Apple은 `PETGYEBU_APPLE_CLIENT_ID`(번들 ID, 공개 값)가 로그인 확인에, `PETGYEBU_APPLE_TEAM_ID`·`PETGYEBU_APPLE_KEY_ID`(공개 값)와 `PETGYEBU_APPLE_PRIVATE_KEY`(`.p8` PEM, 비밀)가 탈퇴 때 토큰 철회에 필요하며 비밀 키는 Secret Manager에 둔다([배포 절차](11-deploy-runbook.md) 6-1절). |
+| 설정·비밀값 | `application.yaml`, 환경 변수 | 설정 파일은 저장소에 있다. DB 접속 정보·토큰 서명 키·소셜 인증 비밀값은 소스와 로그에 남기지 않는다. 토큰 서명 키는 `PETGYEBU_JWT_SECRET`(32바이트 이상, `openssl rand -base64 32`처럼 무작위로 생성한 값이며 사람이 정한 문자열은 쓰지 않는다)으로 주입하며 없으면 앱이 시작되지 않는다. 카카오 앱 ID(PETGYEBU_KAKAO_APP_ID)와 구글 클라이언트 ID 목록(PETGYEBU_GOOGLE_CLIENT_IDS, 쉼표 구분)은 공개 값이며 비어 있으면 해당 공급자 로그인이 503이다. Apple은 `PETGYEBU_APPLE_CLIENT_ID`(번들 ID, 공개 값)가 로그인 확인에, `PETGYEBU_APPLE_TEAM_ID`·`PETGYEBU_APPLE_KEY_ID`(공개 값)와 `PETGYEBU_APPLE_PRIVATE_KEY`(`.p8` PEM, 비밀)가 탈퇴 때 토큰 철회에 필요하며 비밀 키는 Secret Manager에 둔다([배포 절차](11-deploy-runbook.md) 6-1절). 스토어 심사용 로그인 비밀번호 `PETGYEBU_DEMO_PASSWORD`(비밀, 24자 이상, 비어 있으면 그 경로만 503, 1~23자면 앱 시작 실패)도 Secret Manager에 둔다(6-2절). |
 | 테스트 | JUnit, Spring Boot 테스트, PostgreSQL Testcontainers | 현재 테스트 의존성이 있다. DB 계약을 검증하는 통합 테스트는 Docker의 PostgreSQL을 사용한다. |
 | 배포 계획 | Google Cloud Run(서울) + PostgreSQL 16. 초기 DB는 Supabase Free(서울), 사용자가 늘면 Cloud SQL | 비용을 줄이려고 단계별로 구성한다(5절). 실제 서비스 생성, 요금·용량·네트워크 설정은 배포 시 검증한다. 현재 구성만으로 배포 완료를 뜻하지 않는다. |
 | 시간 기준 | `Asia/Seoul` | ‘오늘’, 지출 날짜, 월 시작과 다음 달 시작을 동일하게 해석한다. |
 
 ## 2. 인증과 세션
 
-카카오·구글·Apple 로그인 뒤 서버가 자체 액세스·리프레시 토큰을 발급한다. 액세스 토큰은 15분, 리프레시 토큰은 마지막 사용 후 30일 유효하다. 갱신할 때 두 토큰을 새로 발급하고 이전 리프레시 토큰은 무효화한다. 카카오 액세스 토큰은 토큰 정보 API로, 구글 ID 토큰·Apple identity token은 JWKS로 확인하며 연결 2초·읽기 3초 타임아웃을 둔다. 앱인토스용 토스 로그인은 후속 작업이다.
+카카오·구글·Apple·심사용(`DEMO`) 로그인 뒤 서버가 자체 액세스·리프레시 토큰을 발급한다. 액세스 토큰은 15분, 리프레시 토큰은 마지막 사용 후 30일 유효하다. 갱신할 때 두 토큰을 새로 발급하고 이전 리프레시 토큰은 무효화한다. 카카오 액세스 토큰은 토큰 정보 API로, 구글 ID 토큰·Apple identity token은 JWKS로 확인하며 연결 2초·읽기 3초 타임아웃을 둔다. 앱인토스용 토스 로그인은 후속 작업이다.
 
 한 계정에는 활성 로그인 하나만 둔다. 새 로그인은 기존 로그인을 무효화한다. `users.active_session_id`는 로그인 식별자이며 기기 ID가 아니다. 인증 요청은 액세스 토큰의 세션 ID를 현재 사용자 값과 비교해 종료된 로그인을 거부한다. DB에는 원본 리프레시 토큰 대신 해시와 만료 시각을 저장한다. `last_login_time`은 소셜 로그인 성공 시 갱신한다. `device_id`는 MVP에 저장하지 않는다.
 
@@ -77,7 +77,7 @@ DB에는 합의한 `NOT NULL`, 외래 키, `UNIQUE(provider, provider_user_id)`,
   1. 출시 초기: DB는 Supabase Free(서울 리전, 500MB). 7일 동안 활동이 없으면 일시정지되어 다시 켜기 전까지 API가 실패한다. 무료 플랜의 백업에 기대지 않고 `pg_dump`로 정기 백업을 받는다.
   2. 사용자 증가 또는 무료 한도 근접: Cloud SQL for PostgreSQL 16(같은 리전, `db-f1-micro`부터. 공유 코어라 SLA 대상이 아니다)으로 옮긴다. 스키마는 Flyway로 같게 만들고 데이터는 `pg_dump`·`pg_restore`로 옮긴다. Supabase 유료 플랜보다 Cloud SQL 소형 인스턴스가 싸다.
 - DB 접속은 `SPRING_DATASOURCE_*`만 바꾼다. Supabase는 세션 풀러로 연결하고(직접 연결은 IPv6 전용이고, 트랜잭션 풀러는 pgJDBC의 서버 측 prepared statement와 충돌한다), Hikari 풀 크기와 Cloud Run 최대 인스턴스 수를 DB 연결 한도 안에서 함께 정한다.
-- DB 접속 정보·토큰 서명 키는 Secret Manager로 주입한다. 카카오 앱 ID·구글 클라이언트 ID·Apple 클라이언트 ID·팀 ID·키 ID는 공개 값이라 일반 환경 변수로 두고, Apple 개인 키(`.p8`)는 Secret Manager로 주입한다. 예약 작업이 없다는 가정 아래 인스턴스·CPU·비용 설정은 실제 트래픽에 맞춰 정한다.
+- DB 접속 정보·토큰 서명 키는 Secret Manager로 주입한다. 카카오 앱 ID·구글 클라이언트 ID·Apple 클라이언트 ID·팀 ID·키 ID는 공개 값이라 일반 환경 변수로 두고, Apple 개인 키(`.p8`)와 심사용 로그인 비밀번호는 Secret Manager로 주입한다. 예약 작업이 없다는 가정 아래 인스턴스·CPU·비용 설정은 실제 트래픽에 맞춰 정한다.
 - 계정 설정과 배포 절차는 [배포 절차](11-deploy-runbook.md)를 따른다. 배포 이미지는 `Dockerfile`, 배포는 `.github/workflows/deploy.yml`(`v*` 태그 또는 `main` 수동 실행)이다. Supabase 신규 프로젝트는 PostgreSQL 17이 기본이며 현재 마이그레이션이 PG 17에서 적용되는 것을 확인했다.
 - 해외 사업자(Google·Supabase)가 개인정보를 처리하므로 개인정보처리방침에 처리 위탁·국외 이전 내용을 적는다.
 - 계좌 연동, CODEF·금융결제원 SDK, Spring Batch·ShedLock, 금융 API 재시도, FCM, 보상·상점용 저장소는 MVP 구성에 넣지 않는다. 앱의 펫 연출 에셋을 위한 서버 스토리지·CDN도 현재 필수 구성으로 두지 않는다.

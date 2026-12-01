@@ -20,3 +20,5 @@ petgyebu:
       team-id: ${PETGYEBU_APPLE_TEAM_ID:}
       key-id: ${PETGYEBU_APPLE_KEY_ID:}
       private-key: ${PETGYEBU_APPLE_PRIVATE_KEY:}
+    demo:
+      password: ${PETGYEBU_DEMO_PASSWORD:}

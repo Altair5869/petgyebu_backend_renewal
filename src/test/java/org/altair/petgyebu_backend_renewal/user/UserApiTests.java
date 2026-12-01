@@ -83,6 +83,29 @@ class UserApiTests {
     }
 
     @Test
+    void demoLoginShowsDemoProvider() throws Exception {
+        String access = accessToken(login("demo", "ok:reviewer"));
+
+        me(access)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.provider").value("DEMO"));
+    }
+
+    @Test
+    void demoWithdrawThenLoginCreatesFreshUser() throws Exception {
+        String access = accessToken(login("demo", "ok:reviewer"));
+        jdbc.update("UPDATE users SET pet_type = 'CAT' WHERE id = 1");
+
+        withdraw(access).andExpect(status().isNoContent());
+        String fresh = accessToken(login("demo", "ok:reviewer"));
+
+        me(fresh)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(2))
+                .andExpect(jsonPath("$.petType").isEmpty());
+    }
+
+    @Test
     void meReturnsOnlyCallersInfoWithSelectedPetType() throws Exception {
         login("google", "ok:g1");
         String access = accessToken(login("kakao", "ok:k1"));

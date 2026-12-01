@@ -145,22 +145,26 @@ Apple Developer Program 승인 전이라 아래는 모두 미완료다. 이 PR�
 | --- | --- | --- |
 | `PETGYEBU_DEMO_PASSWORD` | **비밀** | 24자 이상 무작위 값. 비어 있으면 `503 SOCIAL_LOGIN_UNAVAILABLE`(경로 꺼짐), 1~23자면 앱 시작이 실패한다 |
 
-비밀번호는 사람이 정하지 않고 무작위로 만든다. `openssl rand -base64 24`는 32자를 만든다. 임시 파일로 Secret을 만든 뒤 파일은 바로 지운다. 심사 메모용 값은 지우기 전에 복사해 두거나, 지운 뒤에는 `gcloud secrets versions access latest --secret=petgyebu-demo-password`로 다시 꺼낸다(3절의 다른 비밀과 같이 서울 단일 복제).
+비밀번호는 사람이 정하지 않고 무작위로 만든다. `openssl rand -base64 24`는 32자를 만든다. 값은 파이프로 바로 Secret에 넣어 파일이나 화면에 남기지 않는다(3절의 다른 비밀과 같이 서울 단일 복제).
 
 ```sh
-# 저장소 밖 임시 파일에 본인만 읽을 수 있게 만든다. 값은 화면에 찍지 않는다.
-umask 077
-DEMO_PW_FILE="$(mktemp "${TMPDIR:-/tmp}/demo-password.XXXXXX")"
-openssl rand -base64 24 | tr -d '\n' > "$DEMO_PW_FILE"
-gcloud secrets create petgyebu-demo-password --data-file="$DEMO_PW_FILE" \
+openssl rand -base64 24 | tr -d '\n' | gcloud secrets create petgyebu-demo-password --data-file=- \
   --replication-policy=user-managed --locations="$REGION"
 gcloud secrets add-iam-policy-binding petgyebu-demo-password \
   --member="serviceAccount:$RUN_SA" --role=roles/secretmanager.secretAccessor
-# 심사 메모에 붙일 값은 파일을 열어 복사한 뒤(화면에 남기지 않는다) 파일을 지운다
-rm -f "$DEMO_PW_FILE"
+# 길이만 확인한다(32가 나와야 한다). 값은 찍지 않는다.
+gcloud secrets versions access latest --secret=petgyebu-demo-password | wc -c
 ```
 
-**배포 반영.** `deploy.yml`의 `secrets:`에 `PETGYEBU_DEMO_PASSWORD=petgyebu-demo-password:latest`를 추가하는 일은 Secret을 만든 뒤 별도 PR로 한다. 존재하지 않는 Secret을 참조하면 배포가 실패한다.
+심사 메모에 붙일 값은 입력할 때 클립보드로 꺼낸다. 붙여 넣은 뒤 클립보드를 비운다.
+
+```sh
+gcloud secrets versions access latest --secret=petgyebu-demo-password | pbcopy
+# 심사 메모에 붙여 넣은 뒤
+pbcopy < /dev/null
+```
+
+**배포 반영.** `deploy.yml`의 `secrets:`에 `PETGYEBU_DEMO_PASSWORD=petgyebu-demo-password:latest`가 있다(2026-12-01 Secret 생성 뒤 추가). 존재하지 않는 Secret을 참조하면 배포가 실패하므로 새 환경에서는 Secret을 먼저 만든다.
 
 **교체.** Secret에 새 버전을 추가하고(`openssl rand -base64 24 | tr -d '\n' | gcloud secrets versions add petgyebu-demo-password --data-file=-`) 다시 배포한다(`deploy.yml`이 `:latest`로 참조하므로 새 버전이 다음 배포 때 적용된다). 이미 로그인된 데모 세션은 리프레시 토큰이 끝날 때까지 이어진다. 데모 계정에는 실제 사용자 데이터가 없으므로 받아들인다. 새 비밀번호로 심사 메모도 고친다.
 
@@ -172,10 +176,10 @@ gcloud run services update petgyebu-backend --region="$REGION" --remove-secrets=
 
 그리고 `deploy.yml`의 항목도 빼서 다음 배포가 다시 붙이지 않게 한다. 환경 변수가 없으면 `503 SOCIAL_LOGIN_UNAVAILABLE`이다.
 
-**심사 메모 예시.** 아래 `<심사용 비밀번호>`를 위 파일의 값으로 바꿔 입력한다. 실제 값은 이 저장소·문서·앱 코드에 쓰지 않는다.
+**심사 메모 예시.** 아래 `<심사용 비밀번호>`를 위 방법으로 꺼낸 값으로 바꿔 입력한다. 실제 값은 이 저장소·문서·앱 코드에 쓰지 않는다.
 
-- App Store Connect → App Review Information → 메모: `로그인 화면 아래 '심사용 로그인'을 누르고 비밀번호를 입력하세요. 비밀번호: <심사용 비밀번호>`
-- Google Play Console 앱 액세스(메뉴 경로는 콘솔에서 확인 필요): `로그인 화면 아래 '심사용 로그인'을 누르고 비밀번호를 입력하세요. 비밀번호: <심사용 비밀번호>`
+- App Store Connect → App Review Information → 메모: `로그인 화면 아래로 스크롤해 '심사용 로그인'을 누르고 비밀번호를 입력하세요. 비밀번호: <심사용 비밀번호>`
+- Google Play Console 앱 액세스(메뉴 경로는 콘솔에서 확인 필요): `로그인 화면 아래로 스크롤해 '심사용 로그인'을 누르고 비밀번호를 입력하세요. 비밀번호: <심사용 비밀번호>`
 
 두 심사자가 동시에 쓰면 먼저 로그인한 쪽이 로그아웃된다(한 활성 로그인 규칙). 데모 사용자가 탈퇴하면 다시 로그인할 때 새 사용자가 만들어진다.
 

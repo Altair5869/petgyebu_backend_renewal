@@ -98,6 +98,12 @@ class SocialLoginApiTests {
                 .andExpect(jsonPath("$.code").value("SOCIAL_LOGIN_UNAVAILABLE"));
     }
 
+    @Test
+    void unconfiguredTossIs503() throws Exception {
+        login("toss", "auth-code").andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("SOCIAL_LOGIN_UNAVAILABLE"));
+    }
+
     private ResultActions login(String provider, String credential) throws Exception {
         return mvc.perform(post("/api/v1/auth/login/" + provider)
                 .contentType(MediaType.APPLICATION_JSON)

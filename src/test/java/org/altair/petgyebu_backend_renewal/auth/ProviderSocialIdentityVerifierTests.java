@@ -28,7 +28,8 @@ class ProviderSocialIdentityVerifierTests {
                         Clock.systemUTC(), Duration.ofSeconds(2), Duration.ofSeconds(2)),
                 new JwksIdTokenVerifier("Apple", kakao.uri(), Set.of("https://appleid.apple.com"), List.of(),
                         Clock.systemUTC(), Duration.ofSeconds(2), Duration.ofSeconds(2)),
-                new DemoCredentialVerifier("demo-password-with-24-chars"));
+                new DemoCredentialVerifier("demo-password-with-24-chars"),
+                new TossAnonKeyVerifier(kakao.uri(), new org.springframework.http.client.SimpleClientHttpRequestFactory()));
     }
 
     @AfterEach
@@ -60,6 +61,13 @@ class ProviderSocialIdentityVerifierTests {
     @Test
     void delegatesDemoToDemoVerifier() {
         assertThat(verifier.verify(Provider.DEMO, "demo-password-with-24-chars")).isEqualTo("reviewer");
+    }
+
+    @Test
+    void delegatesTossToTossVerifier() {
+        kakao.respond(200, "{\"resultType\":\"SUCCESS\",\"success\":{\"anonKey\":\"anon-9\"}}");
+
+        assertThat(verifier.verify(Provider.TOSS, "code")).isEqualTo("anon-9");
     }
 
     // 256자리 id는 Long 파싱에서 먼저 실패해 503이 된다. 어떤 경우에도 500이 되지 않음을 보장한다.

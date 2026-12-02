@@ -92,6 +92,34 @@ class SocialLoginPropertiesTests {
         });
     }
 
+    @Test
+    void tossDefaultsToUnconfiguredAndRealEndpoint() {
+        runner.run(context -> {
+            SocialLoginProperties.Toss toss = context.getBean(SocialLoginProperties.class).toss();
+            assertThat(toss.certificate()).isEmpty();
+            assertThat(toss.privateKey()).isEmpty();
+            assertThat(toss.configured()).isFalse();
+            assertThat(toss.baseUrl()).isEqualTo(URI.create("https://apps-in-toss-api.toss.im"));
+        });
+    }
+
+    @Test
+    void tossBlankValuesAreNotConfiguredAndSecretsAreHiddenFromToString() {
+        runner.withPropertyValues("petgyebu.social.toss.certificate=   ",
+                "petgyebu.social.toss.private-key=SECRET-KEY-BODY").run(context -> {
+                    SocialLoginProperties.Toss toss = context.getBean(SocialLoginProperties.class).toss();
+                    assertThat(toss.configured()).isFalse();
+                    assertThat(toss.toString()).doesNotContain("SECRET-KEY-BODY");
+                });
+        runner.withPropertyValues("petgyebu.social.toss.certificate= SECRET-CERT-BODY ",
+                "petgyebu.social.toss.private-key= SECRET-KEY-BODY ").run(context -> {
+                    SocialLoginProperties.Toss toss = context.getBean(SocialLoginProperties.class).toss();
+                    assertThat(toss.certificate()).isEqualTo("SECRET-CERT-BODY");
+                    assertThat(toss.configured()).isTrue();
+                    assertThat(toss.toString()).isEqualTo("Toss[baseUrl=https://apps-in-toss-api.toss.im]");
+                });
+    }
+
     @Configuration(proxyBeanMethods = false)
     @EnableConfigurationProperties(SocialLoginProperties.class)
     static class PropertiesConfig {

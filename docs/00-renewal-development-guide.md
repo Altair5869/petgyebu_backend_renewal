@@ -87,6 +87,7 @@
 - `active_session_id`는 **이번 로그인**의 식별자다. 앱 설치나 휴대폰 식별자인 `device_id`와 다르다. 액세스 토큰의 세션 ID를 현재 사용자 값과 비교해 새 로그인·로그아웃 후 이전 액세스 토큰도 거부한다.
 - `users`에는 `last_login_time`, `active_session_id`, `refresh_token_hash`, `refresh_token_expires_at`을 둔다. 원본 리프레시 토큰은 DB에 저장하지 않는다. `last_login_time`은 소셜 로그인 성공 시 갱신한다.
 - `device_id`는 MVP 테이블에 추가하지 않는다. 기기 관리·푸시의 목적과 식별 방식이 정해질 때 재검토한다.
+- 앱인토스 미니앱은 공급자 `TOSS`로 로그인한다(`POST /api/v1/auth/login/toss`). 미니앱이 받은 인가 코드를 `credential`로 보내면 서버가 앱인토스 파트너 API로 교환(mTLS)해 `anonKey`를 받고 이를 `provider_user_id`로 쓴다. 코드는 한 번만 쓸 수 있다. 토스가 코드를 거부하면(`4011`) `401 SOCIAL_LOGIN_FAILED`, 그 밖의 교환 실패·장애·mTLS 인증서 미설정은 `503 SOCIAL_LOGIN_UNAVAILABLE`이다. `TOSS` 탈퇴는 카카오·구글처럼 본문 없이 바로 삭제한다. 미니앱의 웹 Origin은 `PETGYEBU_CORS_ALLOWED_ORIGINS`로만 허용한다. 설정은 [배포 절차](11-deploy-runbook.md) 6-3절.
 - 로그아웃 요청은 현재 리프레시 토큰으로 서버의 활성 로그인을 지우고 204로 응답한다. 앱도 보관한 토큰을 지운다.
 - 탈퇴 시 지출 → 월 예산 → 카테고리 목표 → 사용자 순으로 **한 DB 트랜잭션에서 명시적으로 삭제**한다. DB `ON DELETE CASCADE`는 사용하지 않는다. 탈퇴 후 남은 토큰은 거부한다. 탈퇴와 겹친 지출 생성·예산 PUT이 사용자 FK 위반으로 실패하면 `401 UNAUTHORIZED`다. 탈퇴와 겹친 목표 PUT은 잠금 없이 한 문장씩 실행되므로 탈퇴가 예산을 지우고 먼저 커밋했으면 `409 BUDGET_REQUIRED`, 예산 조회 뒤 upsert 전에 사용자가 지워졌으면 사용자 FK 위반으로 `401 UNAUTHORIZED`, upsert가 먼저 커밋됐으면 200이고 그 목표 행은 탈퇴가 지운다(사용자 삭제 전에 끼어들었으면 아래 재시도로 지운다). 탈퇴 중 같은 사용자의 행이 끼어들어 FK 위반이 나면 삭제 트랜잭션을 처음부터 다시 실행한다(최대 3회, 모두 실패하면 `500 INTERNAL_ERROR`).
 - 탈퇴 요청 본문은 선택이며 `{ "appleAuthorizationCode": "..." }`다. 카카오·구글 사용자는 본문을 무시하고 204를 돌려준다(`Content-Type: application/json`인데 JSON이 깨졌으면 공급자와 관계없이 전역 처리기가 `400 INVALID_REQUEST`를 돌려준다). Apple 사용자는 코드가 없거나 비어 있거나 4,096자를 넘으면 `400 INVALID_REQUEST`(`appleAuthorizationCode`)다. 서버는 코드를 Apple 토큰 엔드포인트로 교환하고 응답의 `id_token`을 위 Apple 검증기로 확인해 `sub`가 이 사용자의 `provider_user_id`와 같은지 본다. `invalid_grant`(코드 만료·재사용)·`id_token` 검증 실패·`sub` 불일치는 `400 APPLE_REAUTH_FAILED`(401은 앱이 세션 종료로 처리하므로 쓰지 않는다), Apple 장애·타임아웃·키 설정 누락·그 밖의 Apple 오류는 `503 SOCIAL_LOGIN_UNAVAILABLE`이며 어느 오류에서도 아무것도 지우지 않는다. 받은 `refresh_token`의 철회(`/auth/revoke`)는 DB 트랜잭션 밖에서 삭제 전에 한다. 이미 삭제된 사용자의 재요청은 Apple을 호출하지 않고 204다. Apple client secret은 요청마다 ES256 JWT(`kid`=`PETGYEBU_APPLE_KEY_ID`, `iss`=`PETGYEBU_APPLE_TEAM_ID`, `sub`=`PETGYEBU_APPLE_CLIENT_ID`, 유효 5분)로 만들며 `PETGYEBU_APPLE_PRIVATE_KEY`(`.p8` PEM)가 깨져 있으면 앱 시작이 실패한다. 키 값이 비어 있으면 앱은 뜨고 Apple 로그인도 되며 Apple 사용자 탈퇴만 503이다. `bootTestRun`의 가짜 처리기는 로그인 credential `ok:<id>`를 받고, 탈퇴 코드는 `ok:<id>`가 사용자와 맞으면 성공, `unavailable`이면 503, 그 밖은 `APPLE_REAUTH_FAILED`로 처리한다.
@@ -97,7 +98,7 @@
 
 | 테이블 | 확정된 주요 필드와 근거 |
 |---|---|
-| `users` | `id`, `provider`(KAKAO/GOOGLE/APPLE/DEMO), `provider_user_id`(공급자가 해당 사용자에게 부여한 ID), `pet_type`(온보딩 전 NULL), `created_at`, `last_login_time`, `active_session_id`, `refresh_token_hash`, `refresh_token_expires_at`. 별도의 `provider_id`는 `provider_user_id`와 같은 뜻이므로 두지 않는다. |
+| `users` | `id`, `provider`(KAKAO/GOOGLE/APPLE/DEMO/TOSS), `provider_user_id`(공급자가 해당 사용자에게 부여한 ID), `pet_type`(온보딩 전 NULL), `created_at`, `last_login_time`, `active_session_id`, `refresh_token_hash`, `refresh_token_expires_at`. 별도의 `provider_id`는 `provider_user_id`와 같은 뜻이므로 두지 않는다. |
 | `expenses` | `id`, `user_id`, `amount`, `expense_date`, `category`, `memo`(`TEXT`), `created_at`, `updated_at`. `amount`는 이 테이블에서 지출액을 뜻한다. `idempotency_key`(`UUID`, NULL 허용)는 `(user_id, idempotency_key)`가 NULL이 아닐 때만 유일하다. |
 | `monthly_budgets` | `id`, `user_id`, `budget_month`(연도 포함, 해당 월 1일의 `DATE`), `amount`, `created_at`, `updated_at`. `amount`는 이 테이블에서 월 예산을 뜻한다. |
 | `category_goals` | `id`, `user_id`, `goal_month`(해당 월 1일의 `DATE`), `category`(`VARCHAR(20)`), `amount`, `created_at`, `updated_at`. `amount`는 이 테이블에서 카테고리 월 목표 금액을 뜻한다. |
@@ -114,10 +115,10 @@
 
 | # | 메서드 | 경로 | 확정된 용도 |
 |---:|---|---|---|
-| 1 | POST | `/api/v1/auth/login/{provider}` | 카카오·구글·Apple 로그인과 심사용(`demo`) 로그인 |
+| 1 | POST | `/api/v1/auth/login/{provider}` | 카카오·구글·Apple·앱인토스(`toss`) 로그인과 심사용(`demo`) 로그인 |
 | 2 | POST | `/api/v1/auth/refresh` | 리프레시 토큰 교체 및 새 토큰 발급 |
 | 3 | POST | `/api/v1/auth/logout` | 현재 로그인 무효화 |
-| 4 | GET | `/api/v1/users/me` | `id, provider, petType` 조회. `provider`는 `KAKAO\|GOOGLE\|APPLE\|DEMO`, `petType`은 `CAT\|DOG`, 선택 전 `petType: null` |
+| 4 | GET | `/api/v1/users/me` | `id, provider, petType` 조회. `provider`는 `KAKAO\|GOOGLE\|APPLE\|DEMO\|TOSS`, `petType`은 `CAT\|DOG`, 선택 전 `petType: null` |
 | 5 | DELETE | `/api/v1/users/me` | 회원 탈퇴. 선택 본문 `{appleAuthorizationCode}`(Apple 사용자만 필수) |
 | 6 | PUT | `/api/v1/users/me/pet` | CAT/DOG 선택·변경, 갱신된 내 정보 반환. `petType` 생략·`null`·그 외 값은 400 `INVALID_REQUEST`(`CAT 또는 DOG만 허용합니다.`), 문자열이 아니면 `형식이 올바르지 않습니다.` |
 | 7 | GET | `/api/v1/home` | 현재 월 펫·금액 요약 |
@@ -145,7 +146,7 @@
 - 목표 GET은 `month, budgetAmount, goalTotalAmount, goalsExceedBudget, goals`를 반환한다. `goals`는 목표가 있는 카테고리만 `Category` 선언 순서로 담고 각 항목은 `category, goalAmount, spentAmount, remainingAmount, usagePercent`를 가진다. `spentAmount`는 통계의 카테고리 `spentAmount`와 같은 값, `remainingAmount = goalAmount - spentAmount`(음수면 초과), `usagePercent`는 홈·통계와 같이 소수 첫째 자리에서 버리며 100을 넘을 수 있다. 예산이 없으면 `budgetAmount: null`, `goalsExceedBudget: false`다. 목표 PUT 요청은 `{amount}`(1원 이상 1억 원 이하 정수)이고 200 `{month, category, amount}`를 반환한다. DELETE는 204다.
 - 인사이트는 `today, weekly, forecast`를 반환한다. `weekly`는 `thisWeek{from,to}`, `lastWeek{from,to}`(월요일 시작 달력 주, 이번 주 월요일~오늘과 7일 전 같은 요일 범위, 양 끝 포함)와 `categories`(`category, thisWeekAmount, lastWeekAmount, changeAmount = 이번 주 - 지난주`)를 가진다. `categories`는 두 범위 중 한쪽에라도 지출이 있는 카테고리만 `changeAmount` 내림차순·동률 `Category` 선언 순서이며 지출이 없으면 빈 배열이다. `forecast`는 `status, dailyAverageAmount, exhaustionDate`를 가진다. 인증 실패 401 외 오류 응답은 없다.
 - 로그인과 토큰 갱신 응답은 `accessToken, refreshToken, accessExpiresInSeconds`를 반환한다. 액세스 만료 초는 `900`이다. 갱신 요청은 현재 `refreshToken`을 보낸다. 로그아웃도 현재 리프레시 토큰으로 요청한다.
-- 로그인 요청 본문은 `{credential}`이다. `credential`은 4,096자 이하이며 넘으면 공급자 호출 전에 `400 INVALID_REQUEST`(`credential`)이다. `credential`은 카카오는 SDK가 발급한 액세스 토큰, 구글은 Google Sign-In의 ID 토큰, Apple은 Sign in with Apple의 identity token이다. 서버는 카카오 토큰 정보 API(`app_id` 일치)와 구글 JWKS(서명·`iss`·`aud`·`exp`)로 확인하고, Apple은 Apple JWKS(`https://appleid.apple.com/auth/keys`, RS256, `iss`=`https://appleid.apple.com`, `aud`=`PETGYEBU_APPLE_CLIENT_ID`)로 확인해 `sub`를 `provider_user_id`로 쓴다. 토큰이 틀리면 `401 SOCIAL_LOGIN_FAILED`, 공급자 장애·응답 이상·해당 공급자 설정 누락이면 `503 SOCIAL_LOGIN_UNAVAILABLE`이다. `{provider}`는 `kakao`·`google`·`apple`·`demo`이며 대소문자를 구분하지 않는다. `demo`는 스토어 심사자용이며 `credential`이 데모 비밀번호(`PETGYEBU_DEMO_PASSWORD`)다. 서버는 UTF-8 바이트를 상수 시간으로 비교해 맞으면 고정 사용자 ID `reviewer`로 `(DEMO, reviewer)` 사용자를 찾거나 만든다. 틀리면 `401 SOCIAL_LOGIN_FAILED`(경고 로그에 입력값·비밀번호를 남기지 않는다), 설정이 비어 있으면 `503 SOCIAL_LOGIN_UNAVAILABLE`이다. 설정값이 1~23자면 앱 시작이 실패하고 24자 이상만 쓸 수 있다. `DEMO` 탈퇴는 카카오·구글처럼 본문 없이 바로 삭제하며 다시 로그인하면 새 사용자가 만들어진다. 한 활성 로그인 규칙이 그대로라 심사자 둘이 동시에 쓰면 서로 로그아웃시킨다(받아들인다). `bootTestRun`의 가짜 처리기는 `demo`에도 `ok:<id>`를 받는다. 운영 절차는 [배포 절차](11-deploy-runbook.md) 6-2절. 로그인·갱신·로그아웃 세 경로는 `Authorization` 헤더가 있어도 무시하므로 만료된 액세스 토큰으로도 갱신·로그아웃할 수 있다.
+- 로그인 요청 본문은 `{credential}`이다. `credential`은 4,096자 이하이며 넘으면 공급자 호출 전에 `400 INVALID_REQUEST`(`credential`)이다. `credential`은 카카오는 SDK가 발급한 액세스 토큰, 구글은 Google Sign-In의 ID 토큰, Apple은 Sign in with Apple의 identity token이다. 서버는 카카오 토큰 정보 API(`app_id` 일치)와 구글 JWKS(서명·`iss`·`aud`·`exp`)로 확인하고, Apple은 Apple JWKS(`https://appleid.apple.com/auth/keys`, RS256, `iss`=`https://appleid.apple.com`, `aud`=`PETGYEBU_APPLE_CLIENT_ID`)로 확인해 `sub`를 `provider_user_id`로 쓴다. 토큰이 틀리면 `401 SOCIAL_LOGIN_FAILED`, 공급자 장애·응답 이상·해당 공급자 설정 누락이면 `503 SOCIAL_LOGIN_UNAVAILABLE`이다. `{provider}`는 `kakao`·`google`·`apple`·`demo`·`toss`이며 대소문자를 구분하지 않는다. `demo`는 스토어 심사자용이며 `credential`이 데모 비밀번호(`PETGYEBU_DEMO_PASSWORD`)다. 서버는 UTF-8 바이트를 상수 시간으로 비교해 맞으면 고정 사용자 ID `reviewer`로 `(DEMO, reviewer)` 사용자를 찾거나 만든다. 틀리면 `401 SOCIAL_LOGIN_FAILED`(경고 로그에 입력값·비밀번호를 남기지 않는다), 설정이 비어 있으면 `503 SOCIAL_LOGIN_UNAVAILABLE`이다. 설정값이 1~23자면 앱 시작이 실패하고 24자 이상만 쓸 수 있다. `DEMO` 탈퇴는 카카오·구글처럼 본문 없이 바로 삭제하며 다시 로그인하면 새 사용자가 만들어진다. 한 활성 로그인 규칙이 그대로라 심사자 둘이 동시에 쓰면 서로 로그아웃시킨다(받아들인다). `bootTestRun`의 가짜 처리기는 `demo`에도 `ok:<id>`를 받는다. 운영 절차는 [배포 절차](11-deploy-runbook.md) 6-2절. 로그인·갱신·로그아웃 세 경로는 `Authorization` 헤더가 있어도 무시하므로 만료된 액세스 토큰으로도 갱신·로그아웃할 수 있다.
 
 ### 예산 소진 예측 (`forecast`)
 
@@ -199,7 +200,7 @@
 
 | 항목 | 지금 남겨두는 이유 |
 |---|---|
-| 앱인토스 로그인 | 앱인토스 미니앱은 토스 로그인만 허용한다(2026-10-16 확인, [토스 로그인 소개](https://developers-apps-in-toss.toss.im/login/intro.html)). 앱인토스 출시 때 공급자 TOSS(인가 코드 교환·mTLS·연결 끊기 콜백)를 별도로 설계한다. 카카오·구글·Apple은 스토어 앱용이다. |
+| 앱인토스 로그인 | 앱인토스 미니앱은 토스 로그인만 허용한다(2026-10-16 확인, [토스 로그인 소개](https://developers-apps-in-toss.toss.im/login/intro.html)). 공급자 TOSS(인가 코드 교환·mTLS)는 구현했다(F-M01, 런북 6-3절). 토스 연결 끊기 콜백은 아직 없다. 카카오·구글·Apple은 스토어 앱용이다. |
 | 캐시의 출시 적용과 구현 제품 | 2026-11-02 실험에서 **비채택**했다. DB 왕복 약 2ms에서 홈·통계 p95(3회 중앙값)가 모두 50ms 이하라 캐시 없이 충분하다([2026-11-02 실험 결과](../perf/results/2026-11-02-cache-experiment.md)). 실제 배포 환경에서 왕복이 5ms 안팎이면 홈이 50ms를 넘을 수 있어 배포 후 다시 측정해 판단한다. |
 
 위 두 항목 이외에 암호학적 토큰 형식, 커서 인코딩, 통계의 동률 처리 구현 등은 이 문서의 **관찰 가능한 계약을 지키는 범위에서** 상세 기술 문서와 구현 단계에서 정한다.

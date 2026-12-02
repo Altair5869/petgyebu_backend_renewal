@@ -2,7 +2,7 @@ package org.altair.petgyebu_backend_renewal.auth;
 
 import org.altair.petgyebu_backend_renewal.common.ApiException;
 
-// 운영 공급자 확인: 카카오 액세스 토큰, 구글·애플 ID 토큰, 데모 비밀번호를 검증하고 저장 가능한 사용자 ID만 돌려준다.
+// 운영 공급자 확인: 카카오 액세스 토큰, 구글·애플 ID 토큰, 데모 비밀번호, 앱인토스 인가 코드를 검증하고 저장 가능한 사용자 ID만 돌려준다.
 public class ProviderSocialIdentityVerifier implements SocialIdentityVerifier {
 
     static final int MAX_PROVIDER_USER_ID_LENGTH = 255;
@@ -10,12 +10,13 @@ public class ProviderSocialIdentityVerifier implements SocialIdentityVerifier {
     private final SocialIdentityVerifier delegate;
 
     ProviderSocialIdentityVerifier(KakaoTokenVerifier kakao, JwksIdTokenVerifier google, JwksIdTokenVerifier apple,
-            DemoCredentialVerifier demo) {
+            DemoCredentialVerifier demo, TossAnonKeyVerifier toss) {
         this.delegate = requireStorable((provider, credential) -> switch (provider) {
             case KAKAO -> kakao.verify(credential);
             case GOOGLE -> google.verify(credential);
             case APPLE -> apple.verify(credential);
             case DEMO -> demo.verify(credential);
+            case TOSS -> toss.verify(credential);
         });
     }
 

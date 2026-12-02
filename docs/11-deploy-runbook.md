@@ -220,7 +220,7 @@ openssl pkcs8 -topk8 -nocrypt -in <기존 키 파일> -out <변환한 키 파일
 gcloud secrets versions add petgyebu-toss-mtls-private-key --data-file=<변환한 키 파일>
 ```
 
-**3. 배포 반영(사용자 확인 뒤).** `deploy.yml`의 `secrets:`에 `PETGYEBU_TOSS_MTLS_CERTIFICATE=petgyebu-toss-mtls-certificate:latest`와 `PETGYEBU_TOSS_MTLS_PRIVATE_KEY=petgyebu-toss-mtls-private-key:latest`를 추가한다. 존재하지 않는 Secret을 참조하면 배포가 실패하므로 Secret을 먼저 만들고, 항목 추가는 사용자가 확인한 뒤에만 한다. 이 PR은 `deploy.yml`을 바꾸지 않는다.
+**3. 배포 반영(사용자 확인 뒤).** `deploy.yml`의 `secrets:`에 `PETGYEBU_TOSS_MTLS_CERTIFICATE=petgyebu-toss-mtls-certificate:latest`와 `PETGYEBU_TOSS_MTLS_PRIVATE_KEY=petgyebu-toss-mtls-private-key:latest`를 추가한다. 존재하지 않는 Secret을 참조하면 배포가 실패하므로 Secret을 먼저 만들고, 항목 추가는 사용자가 확인한 뒤에만 한다. 2026-12-02 사용자 확인 뒤 Secret(v1, 인증서 `petgyebu-prod-1`, `CN=petgyebu`, 만료 2027-12-27)을 만들고 `deploy.yml`과 `PETGYEBU_CORS_ALLOWED_ORIGINS`(appName `petgyebu`)를 연결했다.
 
 **4. CORS Origin.** GitHub `production` 환경 Variables에 `PETGYEBU_CORS_ALLOWED_ORIGINS`를 추가한다(비밀이 아니다). 값은 앱 이름(`<appName>`)으로 만든 두 Origin이며 `deploy.yml`의 `env_vars`에 연결하는 것도 3과 같이 사용자 확인 뒤에 한다.
 

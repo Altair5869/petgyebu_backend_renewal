@@ -63,7 +63,10 @@ jobs:
             PETGYEBU_KAKAO_APP_ID=${{ vars.PETGYEBU_KAKAO_APP_ID }}
             PETGYEBU_GOOGLE_CLIENT_IDS=${{ vars.PETGYEBU_GOOGLE_CLIENT_IDS }}
             PETGYEBU_APPLE_CLIENT_ID=${{ vars.PETGYEBU_APPLE_CLIENT_ID }}
+            PETGYEBU_CORS_ALLOWED_ORIGINS=${{ vars.PETGYEBU_CORS_ALLOWED_ORIGINS }}
           secrets: |
             SPRING_DATASOURCE_PASSWORD=petgyebu-db-password:latest
             PETGYEBU_JWT_SECRET=petgyebu-jwt-secret:latest
             PETGYEBU_DEMO_PASSWORD=petgyebu-demo-password:latest
+            PETGYEBU_TOSS_MTLS_CERTIFICATE=petgyebu-toss-mtls-certificate:latest
+            PETGYEBU_TOSS_MTLS_PRIVATE_KEY=petgyebu-toss-mtls-private-key:latest

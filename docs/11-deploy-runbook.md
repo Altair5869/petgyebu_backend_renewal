@@ -183,6 +183,84 @@ gcloud run services update petgyebu-backend --region="$REGION" --remove-secrets=
 
 두 심사자가 동시에 쓰면 먼저 로그인한 쪽이 로그아웃된다(한 활성 로그인 규칙). 데모 사용자가 탈퇴하면 다시 로그인할 때 새 사용자가 만들어진다.
 
+## 6-3. 앱인토스 토스 로그인과 CORS 설정 (F-M01)
+
+앱인토스 미니앱은 `POST /api/v1/auth/login/toss`로 로그인한다. `credential`은 미니앱이 받은 인가 코드이며 서버가 앱인토스 파트너 API(`/api-partner/v1/apps-in-toss/users/anon-key/exchange`)로 교환해 받은 `anonKey`를 `provider_user_id`로 쓴다. 이 호출에는 mTLS 인증서가 필요하다. 미니앱은 웹에서 이 API를 부르므로 CORS 허용 Origin도 필요하다.
+
+| 이름 | 성격 | 값 |
+| --- | --- | --- |
+| `PETGYEBU_TOSS_MTLS_CERTIFICATE` | **비밀** | 콘솔이 발급한 mTLS 인증서 PEM(`-----BEGIN CERTIFICATE-----` ~ `-----END CERTIFICATE-----`) |
+| `PETGYEBU_TOSS_MTLS_PRIVATE_KEY` | **비밀** | 같은 발급의 개인 키 PEM(`-----BEGIN PRIVATE KEY-----` ~ `-----END PRIVATE KEY-----`) |
+| `PETGYEBU_CORS_ALLOWED_ORIGINS` | 공개 값(`vars`) | 쉼표로 구분한 허용 Origin 목록. 비어 있으면 CORS를 켜지 않는다 |
+
+두 PEM이 모두 있어야 한다. 하나라도 비어 있으면 토스 로그인은 `503 SOCIAL_LOGIN_UNAVAILABLE`이며 앱은 정상 기동한다. PEM에 헤더·푸터가 없거나 내용이 깨져 있으면 앱 시작이 고정된 메시지(`Invalid Toss mTLS certificate or private key PEM`)로 실패한다. 이 메시지에는 인증서·키 내용이 들어가지 않는다. 토스가 인가 코드를 거부하면(`4011`) `401 SOCIAL_LOGIN_FAILED`, 그 밖의 교환 실패·장애는 `503 SOCIAL_LOGIN_UNAVAILABLE`이다. 토스 사용자의 탈퇴는 카카오·구글처럼 본문 없이 바로 삭제한다.
+
+**1. 인증서 발급.** 앱인토스 콘솔에서 mTLS 인증서를 발급해 인증서와 개인 키를 파일로 받는다. 파일은 작업 뒤 바로 지우고 저장소·화면·로그에 값을 남기지 않는다.
+
+**2. Secret 생성.** 값은 파일에서 `--data-file`로 바로 넣고 화면에 찍지 않는다(3절의 다른 비밀과 같이 서울 단일 복제). 아래 `<파일>`은 콘솔에서 받은 파일 경로다.
+
+```sh
+gcloud secrets create petgyebu-toss-mtls-certificate --data-file=<인증서 파일> \
+  --replication-policy=user-managed --locations="$REGION"
+gcloud secrets create petgyebu-toss-mtls-private-key --data-file=<개인 키 파일> \
+  --replication-policy=user-managed --locations="$REGION"
+for s in petgyebu-toss-mtls-certificate petgyebu-toss-mtls-private-key; do
+  gcloud secrets add-iam-policy-binding "$s" \
+    --member="serviceAccount:$RUN_SA" --role=roles/secretmanager.secretAccessor
+done
+# 값은 찍지 않고 첫 줄 머리글만 확인한다(각각 BEGIN ... 줄이 나와야 한다).
+gcloud secrets versions access latest --secret=petgyebu-toss-mtls-certificate | head -c 27; echo
+gcloud secrets versions access latest --secret=petgyebu-toss-mtls-private-key | head -c 27; echo
+```
+
+개인 키가 PKCS#1(`-----BEGIN RSA PRIVATE KEY-----`)이라 앱이 시작하지 않으면 PKCS#8로 바꿔 새 버전으로 올린다. 변환한 파일도 쓴 뒤 지운다.
+
+```sh
+openssl pkcs8 -topk8 -nocrypt -in <기존 키 파일> -out <변환한 키 파일>
+gcloud secrets versions add petgyebu-toss-mtls-private-key --data-file=<변환한 키 파일>
+```
+
+**3. 배포 반영(사용자 확인 뒤).** `deploy.yml`의 `secrets:`에 `PETGYEBU_TOSS_MTLS_CERTIFICATE=petgyebu-toss-mtls-certificate:latest`와 `PETGYEBU_TOSS_MTLS_PRIVATE_KEY=petgyebu-toss-mtls-private-key:latest`를 추가한다. 존재하지 않는 Secret을 참조하면 배포가 실패하므로 Secret을 먼저 만들고, 항목 추가는 사용자가 확인한 뒤에만 한다. 2026-12-02 사용자 확인 뒤 Secret(v1, 인증서 `petgyebu-prod-1`, `CN=petgyebu`, 만료 2027-12-27)을 만들고 `deploy.yml`과 `PETGYEBU_CORS_ALLOWED_ORIGINS`(appName `petgyebu`)를 연결했다.
+
+**4. CORS Origin.** GitHub `production` 환경 Variables에 `PETGYEBU_CORS_ALLOWED_ORIGINS`를 추가한다(비밀이 아니다). 값은 앱 이름(`<appName>`)으로 만든 두 Origin이며 `deploy.yml`의 `env_vars`에 연결하는 것도 3과 같이 사용자 확인 뒤에 한다.
+
+```
+https://<appName>.apps.tossmini.com,https://<appName>.private-apps.tossmini.com
+```
+
+위는 논리적인 값이다. 배포 액션의 `env_vars`는 쉼표를 변수 구분자로 읽으므로 GitHub Variables에는 쉼표를 `\,`로 이스케이프해 넣는다.
+
+```
+https://<appName>.apps.tossmini.com\,https://<appName>.private-apps.tossmini.com
+```
+
+Origin은 정확히 이 형태여야 한다. 끝에 `/`를 붙이지 않고, 경로를 넣지 않고, `*`는 절대 쓰지 않는다. 서버는 이 목록에 없는 Origin에는 CORS 헤더를 주지 않고, 허용 대상은 `/api/v1/**`, 메서드 `GET POST PUT PATCH DELETE OPTIONS`, 헤더 `Authorization Content-Type Idempotency-Key`이며 쿠키는 쓰지 않는다. 쉼표가 변수 구분자로 읽히므로 값에 `\,`를 쓰는 규칙은 `PETGYEBU_GOOGLE_CLIENT_IDS`와 같다. 서버는 `*`가 들어 있는 값이면 시작을 멈춘다(모든 Origin 허용을 막는 고정 메시지). 확인:
+
+```sh
+SERVICE_URL=$(gcloud run services describe petgyebu-backend --region="$REGION" --format='value(status.url)')
+curl -si -X OPTIONS "$SERVICE_URL/api/v1/auth/login/toss" \
+  -H "Origin: https://<appName>.apps.tossmini.com" \
+  -H "Access-Control-Request-Method: POST" -H "Access-Control-Request-Headers: content-type" | head -n 10
+```
+
+**교체(만료 전).** 콘솔에서 새 인증서를 발급해 각 Secret에 새 버전을 추가하고(`gcloud secrets versions add petgyebu-toss-mtls-certificate --data-file=<새 인증서 파일>`, 개인 키도 같은 방식) 다시 배포한다. `deploy.yml`이 `:latest`로 참조하므로 새 버전은 다음 배포 때 적용된다. 인증서와 키는 반드시 같은 발급분으로 함께 올린다. 만료일을 달력에 적어 둔다.
+
+**끄기.** Apple·데모와 같다. `deploy.yml`에서 항목을 빼는 것만으로는 꺼지지 않는다(`secrets_update_strategy`가 `merge`라 빠진 참조가 서비스에 남는다). 둘 다 한다.
+
+```sh
+gcloud run services update petgyebu-backend --region="$REGION" \
+  --remove-secrets=PETGYEBU_TOSS_MTLS_CERTIFICATE,PETGYEBU_TOSS_MTLS_PRIVATE_KEY
+```
+
+그리고 `deploy.yml`의 두 항목도 빼서 다음 배포가 다시 붙이지 않게 한다. 값이 없으면 `503 SOCIAL_LOGIN_UNAVAILABLE`이다. CORS를 끄려면 같은 이유로 둘 다 한다. 환경 변수를 서비스에서 지우고, 워크플로 vars(`PETGYEBU_CORS_ALLOWED_ORIGINS`)에서도 빼서 다음 배포가 다시 붙이지 않게 한다.
+
+```sh
+gcloud run services update petgyebu-backend --region="$REGION" \
+  --remove-env-vars=PETGYEBU_CORS_ALLOWED_ORIGINS
+```
+
+**확인하지 못한 것.** 실제 토스 서버와의 mTLS 핸드셰이크는 콘솔 발급 인증서로만 확인할 수 있어 인증서를 받은 뒤 처음 확인한다.
+
 ## 7. 백업
 
 Supabase Free의 백업에 기대지 않는다. 7일 동안 활동이 없으면 프로젝트가 일시정지되므로 출시 전 대기 기간에는 대시보드에서 상태를 확인한다. 운영 DB를 주기적으로 받아 안전한 곳에 보관한다(PG 17 클라이언트 필요).

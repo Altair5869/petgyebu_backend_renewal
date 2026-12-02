@@ -8,6 +8,8 @@ spring:
       connection-timeout: 5000
 
 petgyebu:
+  cors:
+    allowed-origins: ${PETGYEBU_CORS_ALLOWED_ORIGINS:}
   jwt:
     secret: ${PETGYEBU_JWT_SECRET:}
   social:
@@ -22,3 +24,6 @@ petgyebu:
       private-key: ${PETGYEBU_APPLE_PRIVATE_KEY:}
     demo:
       password: ${PETGYEBU_DEMO_PASSWORD:}
+    toss:
+      certificate: ${PETGYEBU_TOSS_MTLS_CERTIFICATE:}
+      private-key: ${PETGYEBU_TOSS_MTLS_PRIVATE_KEY:}

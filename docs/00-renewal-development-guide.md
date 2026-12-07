@@ -112,7 +112,7 @@
 
 ## 8. API 경로와 응답 계약
 
-접두사는 `/api/v1`, `{month}`는 `YYYY-MM`이다. **20개 동작, 15개 고유 경로**다. 로그인 요청의 credential은 카카오 SDK 액세스 토큰·구글 ID 토큰·Apple identity token이다(스토어 앱 기준, Apple은 iOS만).
+접두사는 `/api/v1`, `{month}`는 `YYYY-MM`이다. **21개 동작, 16개 고유 경로**다. 로그인 요청의 credential은 카카오 SDK 액세스 토큰·구글 ID 토큰·Apple identity token이다(스토어 앱 기준, Apple은 iOS만).
 
 | # | 메서드 | 경로 | 확정된 용도 |
 |---:|---|---|---|
@@ -136,6 +136,7 @@
 | 18 | PUT | `/api/v1/months/{month}/category-goals/{category}` | 카테고리 목표 생성·변경. 본문(`amount`, 예산 PUT과 같은 규칙) → `month` → `category` 순으로 검사한다. 그 달 예산이 필요하고 목표 합이 예산을 넘으면 409 |
 | 19 | DELETE | `/api/v1/months/{month}/category-goals/{category}` | 카테고리 목표 삭제, 목표가 없어도 204 |
 | 20 | GET | `/api/v1/months/{month}/daily-totals` | 그 달 날짜별 지출 합계(달력용). 지출이 있는 날만 담고 지출이 없어도 200 |
+| 21 | POST | `/api/v1/expenses/photo-scan` | 사진으로 지출 채우기(F-M10). `{image(base64, 5MB 이하), mediaType}` → `{items:[{amount, expenseDate, category, merchant}]}`. 읽기만 하며 저장은 앱이 지출 생성 API로 한다. 하루 한도 초과 429 `PHOTO_SCAN_LIMIT_EXCEEDED`, 읽기 장애·키 누락 503 `PHOTO_SCAN_UNAVAILABLE` |
 
 ### 공통 응답 필드
 
@@ -174,6 +175,7 @@
 - `POST /expenses`의 `Idempotency-Key` 헤더는 선택이며 없으면 매번 새 지출을 만든다. 값은 표준 36자 UUID(대소문자 무관)이며 형식이 틀리면 `400 INVALID_REQUEST`(`Idempotency-Key`)다. 본문 검증이 키 형식 검증과 키 조회보다 먼저다. `POST /expenses` 본문의 틀린 필드는 `fields[]`에 모두 보고한다(순서 보장 없음). JSON 타입이 틀린 값(`amount`에 문자열·소수·불리언, `memo`에 숫자 등)은 그 필드 하나와 `형식이 올바르지 않습니다.`로 응답하고, 숫자가 든 문자열 메모(`"1234"`)는 허용한다. 정규화 후 비교하므로 `memo` 생략과 공백만 있는 문자열, `category` 생략과 `OTHER`는 같은 내용이다. 같은 사용자·같은 키에 정규화 후 `amount`·`expenseDate`·`category`·`memo`가 같으면 `200`과 기존 지출, 본문이 다르면 `409 IDEMPOTENCY_KEY_REUSED`다. 지출을 삭제하면 그 키로 다시 `201`로 만들 수 있다.
 - 월 지출 건수 상한: 사용자별로 `expenseDate`가 속한 월마다 지출은 최대 1,000건이다. 그 달이 이미 1,000건이면 `POST /expenses`는 `409 MONTHLY_EXPENSE_LIMIT_EXCEEDED`이고 행을 만들지 않는다. 검사 순서는 본문 → `Idempotency-Key` 형식 → 기존 키 재시도(가득 찬 달이어도 `200`) → 상한이다. `PATCH /expenses/{expenseId}`는 날짜가 다른 월로 바뀔 때만 대상 월을 같은 기준으로 검사하며(본문 검증 → 존재·소유 404 → 상한) 거부되면 행은 바뀌지 않는다. 같은 월 안의 수정은 상한을 보지 않는다. 잠금 없이 건수만 확인하므로 경계에서 동시에 처리 중인 생성 요청 수(인스턴스당 동시 요청 수 × 인스턴스 수)만큼 상한을 넘을 수 있다. 한 번 넘으면 이후 요청은 모두 거부된다.
 - 인증 관련 오류 코드: 입력 오류 `400 INVALID_REQUEST`(`fields` 포함), 공급자 확인 실패 `401 SOCIAL_LOGIN_FAILED`, 토큰 없음·무효·만료·종료된 로그인 `401 UNAUTHORIZED`(사유 구분 없음), 공급자 장애·응답 이상·설정 누락 `503 SOCIAL_LOGIN_UNAVAILABLE`, Apple 재인증 실패 `400 APPLE_REAUTH_FAILED`.
+- 사진 인식(F-M10) 오류 코드: 하루 한도 초과 `429 PHOTO_SCAN_LIMIT_EXCEEDED`, 읽기 장애·키 누락 `503 PHOTO_SCAN_UNAVAILABLE`. 입력 오류는 `400 INVALID_REQUEST`(`image`, `mediaType`)다.
 - 목표 규칙: 목표는 달마다 따로 정하며 다음 달로 이어지지 않는다. `{month}`는 예산과 같이 2000-01부터 서울 기준 현재 월까지만 받는다. `{category}`는 7개 값(대소문자는 지출 생성과 같다)이다. PUT 검사 순서는 본문 → `month` → `category` → 예산 존재 → 합계 한도이며, 그 달 예산이 없으면 409 `BUDGET_REQUIRED`, `(다른 카테고리 목표 합) + amount > 예산`이면 409 `CATEGORY_GOALS_EXCEED_BUDGET`(합이 예산과 같으면 허용, 행은 바뀌지 않음)이다. 이 규칙은 하나뿐이어서 예산이 이미 목표 합보다 낮은 상태에서 목표를 줄이는 PUT도 결과 합이 예산을 넘으면 막고, 목표 삭제나 예산 증액으로 푼다. 예산을 목표 합보다 낮추는 것은 허용하며 이때 목표 GET이 `goalsExceedBudget: true`를 내려 앱이 알린다. 합계 한도는 절대 불변식이 아니라 입력 가드다. 목표 PUT은 예산 행을 잠그지 않고 예산·목표를 읽어 검사한 뒤 upsert하므로, 같은 사용자·월의 동시 PUT이 함께 통과하면 목표 합이 예산을 넘을 수 있다. 이 상태는 예산을 낮춘 경우와 같이 GET의 `goalsExceedBudget: true`로 드러나고 목표 삭제나 예산 증액으로 푼다. DELETE는 예산이 없어도 400·409 없이 204이며 다른 사용자의 행은 건드리지 않는다. 펫 상태는 카테고리 목표와 무관하게 전체 예산 기준이다.
 - 지출 목록의 입력 검증 순서는 `month` → `limit` → `category` → `date` → `cursor`다. `date`가 있으면 조회 범위를 그날로 좁히며 정렬·`limit`·커서 규칙은 그대로다.
 - 성공 응답은 지출 생성 201(같은 `Idempotency-Key` 재시도는 200), 조회·수정 200, 지출 삭제·로그아웃·탈퇴 204다. 예산 PUT과 목표 PUT은 생성·변경 모두 200이며 목표 삭제는 204다.

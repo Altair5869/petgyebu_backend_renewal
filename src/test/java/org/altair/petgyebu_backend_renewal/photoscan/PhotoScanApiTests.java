@@ -127,8 +127,22 @@ class PhotoScanApiTests {
         String body = "x".repeat(8_388_609);
 
         scan(token, body).andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
-                .andExpect(jsonPath("$.fields[0].field").value("image"));
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        verifyNoInteractions(reader);
+        assertThat(usage()).isZero();
+    }
+
+    @Test
+    void oversizedBodyIsRejectedWhateverTheSpellingOfThePath() throws Exception {
+        String token = accessToken("a");
+        String body = "x".repeat(8_388_609);
+
+        mvc.perform(post("/api/v1/expenses/photo%2Dscan").header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        mvc.perform(post("/api/v1/expenses").header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         verifyNoInteractions(reader);
         assertThat(usage()).isZero();
     }

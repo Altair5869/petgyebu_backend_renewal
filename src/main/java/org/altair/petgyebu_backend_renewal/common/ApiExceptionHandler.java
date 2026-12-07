@@ -2,7 +2,6 @@ package org.altair.petgyebu_backend_renewal.common;
 
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
-import org.altair.petgyebu_backend_renewal.photoscan.RequestBodyTooLargeException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -46,11 +45,10 @@ public class ApiExceptionHandler {
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
     ResponseEntity<ApiError> handle(HttpMessageNotReadableException e) {
-        // 길이를 모르는 photo-scan 본문이 한도를 넘어 읽기가 중단된 경우
+        // 길이를 모르는 요청 본문이 한도를 넘어 읽기가 중단된 경우
         for (Throwable t = e.getCause(); t != null; t = t.getCause()) {
             if (t instanceof RequestBodyTooLargeException) {
-                return ResponseEntity.badRequest().body(new ApiError("INVALID_REQUEST", "요청 값이 올바르지 않습니다.",
-                        List.of(new ApiError.FieldError("image", "요청 본문이 너무 큽니다."))));
+                return ResponseEntity.badRequest().body(new ApiError("INVALID_REQUEST", "요청 본문이 너무 큽니다.", null));
             }
             if (t.getCause() == t) {
                 break;

@@ -1,4 +1,4 @@
-package org.altair.petgyebu_backend_renewal.photoscan;
+package org.altair.petgyebu_backend_renewal.common;
 
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ReadListener;
@@ -14,30 +14,23 @@ import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
-import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
-// photo-scan 요청 본문을 읽기 전에 크기를 제한한다. 5MB 사진 검사는 Jackson이 본문 전체를 문자열로 만든 뒤에야
-// 실행되므로, 이 필터가 없으면 인증된 클라이언트가 큰 본문을 반복해서 보내 메모리를 소진시킬 수 있다.
+// 모든 요청의 본문 크기를 읽기 전에 제한한다. photo-scan의 5MB 사진 검사는 Jackson이 본문 전체를 문자열로 만든 뒤에야
+// 실행되므로 이 필터가 없으면 인증된 클라이언트가 큰 본문을 반복해서 보내 메모리를 소진시킬 수 있다.
+// 다른 API의 본문은 모두 매우 작아 경로와 무관하게 한 한도를 쓴다(경로 표기로 우회할 수 없다).
 // Content-Length가 있으면 읽지 않고 바로 거절하고, 길이를 모르는(chunked) 요청은 한도를 넘는 순간 읽기를 실패시킨다.
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE + 10)
-class PhotoScanBodyLimitFilter extends OncePerRequestFilter {
+class RequestBodyLimitFilter extends OncePerRequestFilter {
 
-    static final String PATH = "/api/v1/expenses/photo-scan";
     // base64 5MB 사진(약 6.99M자)과 JSON 구조를 넣고도 남는 값이다.
     static final long MAX_BODY_BYTES = 8_388_608L;
 
-    private static final String TOO_LARGE_JSON = "{\"code\":\"INVALID_REQUEST\",\"message\":\"요청 값이 올바르지 않습니다.\","
-            + "\"fields\":[{\"field\":\"image\",\"message\":\"요청 본문이 너무 큽니다.\"}]}";
-
-    @Override
-    protected boolean shouldNotFilter(HttpServletRequest request) {
-        return !HttpMethod.POST.matches(request.getMethod()) || !PATH.equals(request.getRequestURI());
-    }
+    private static final String TOO_LARGE_JSON = "{\"code\":\"INVALID_REQUEST\",\"message\":\"요청 본문이 너무 큽니다.\"}";
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)

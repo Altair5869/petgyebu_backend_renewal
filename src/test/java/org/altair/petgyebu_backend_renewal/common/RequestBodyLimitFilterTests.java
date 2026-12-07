@@ -1,4 +1,4 @@
-package org.altair.petgyebu_backend_renewal.photoscan;
+package org.altair.petgyebu_backend_renewal.common;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -9,9 +9,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
-class PhotoScanBodyLimitFilterTests {
+class RequestBodyLimitFilterTests {
 
-    private final PhotoScanBodyLimitFilter filter = new PhotoScanBodyLimitFilter();
+    private final RequestBodyLimitFilter filter = new RequestBodyLimitFilter();
 
     // 길이를 모르는(chunked) 요청처럼 Content-Length를 -1로 돌려준다.
     private static MockHttpServletRequest chunked(String uri, int bytes) {
@@ -27,7 +27,7 @@ class PhotoScanBodyLimitFilterTests {
 
     @Test
     void unknownLengthBodyOverLimitFailsWhileReading() {
-        MockHttpServletRequest request = chunked(PhotoScanBodyLimitFilter.PATH, 8_388_609);
+        MockHttpServletRequest request = chunked("/api/v1/expenses/photo-scan", 8_388_609);
 
         assertThatThrownBy(() -> filter.doFilter(request, new MockHttpServletResponse(),
                 (req, res) -> req.getInputStream().readAllBytes()))
@@ -36,7 +36,7 @@ class PhotoScanBodyLimitFilterTests {
 
     @Test
     void unknownLengthBodyAtLimitIsReadFully() throws Exception {
-        MockHttpServletRequest request = chunked(PhotoScanBodyLimitFilter.PATH, 8_388_608);
+        MockHttpServletRequest request = chunked("/api/v1/expenses/photo-scan", 8_388_608);
         AtomicBoolean read = new AtomicBoolean();
 
         filter.doFilter(request, new MockHttpServletResponse(), (req, res) -> {
@@ -47,20 +47,17 @@ class PhotoScanBodyLimitFilterTests {
     }
 
     @Test
-    void otherPathsAreNotLimited() throws Exception {
-        MockHttpServletRequest request = chunked("/api/v1/expenses", 8_388_609);
-        AtomicBoolean read = new AtomicBoolean();
+    void anyPathIsLimited() throws Exception {
+        MockHttpServletRequest request = chunked("/api/v1/photo%2Dscan/;x//", 8_388_609);
 
-        filter.doFilter(request, new MockHttpServletResponse(), (req, res) -> {
-            read.set(req.getInputStream().readAllBytes().length == 8_388_609);
-        });
-
-        assertThat(read).isTrue();
+        assertThatThrownBy(() -> filter.doFilter(request, new MockHttpServletResponse(),
+                (req, res) -> req.getInputStream().readAllBytes()))
+                .isInstanceOf(RequestBodyTooLargeException.class);
     }
 
     @Test
     void contentLengthOverLimitIsRejectedWithoutCallingTheChain() throws IOException, Exception {
-        MockHttpServletRequest request = new MockHttpServletRequest("POST", PhotoScanBodyLimitFilter.PATH);
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/v1/expenses/photo-scan");
         request.setContent(new byte[8_388_609]);
         MockHttpServletResponse response = new MockHttpServletResponse();
         AtomicBoolean called = new AtomicBoolean();
@@ -69,6 +66,6 @@ class PhotoScanBodyLimitFilterTests {
 
         assertThat(called).isFalse();
         assertThat(response.getStatus()).isEqualTo(400);
-        assertThat(response.getContentAsString()).contains("INVALID_REQUEST").contains("\"field\":\"image\"");
+        assertThat(response.getContentAsString()).contains("INVALID_REQUEST").doesNotContain("fields");
     }
 }

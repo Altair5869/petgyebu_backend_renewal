@@ -71,6 +71,7 @@ class ClaudePhotoReaderTests {
             assertThat(text).contains(category);
         }
         assertThat(text).contains("지시").contains("refund");
+        assertThat(text).doesNotContain("null").contains("빈 문자열");
     }
 
     @Test

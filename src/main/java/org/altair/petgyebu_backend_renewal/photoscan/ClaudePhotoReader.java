@@ -2,7 +2,6 @@ package org.altair.petgyebu_backend_renewal.photoscan;
 
 import com.anthropic.client.AnthropicClient;
 import com.anthropic.client.okhttp.AnthropicOkHttpClient;
-import com.anthropic.core.JsonSchemaLocalValidation;
 import com.anthropic.errors.AnthropicServiceException;
 import com.anthropic.models.messages.Base64ImageSource;
 import com.anthropic.models.messages.ContentBlockParam;
@@ -42,8 +41,9 @@ public class ClaudePhotoReader implements PhotoReader {
     public ClaudePhotoReader(PhotoScanProperties properties) {
         this.properties = properties;
         String key = properties.apiKey();
+        // 재시도하면 시도마다 20초라 최악 40초가 넘는다. 전체 20초 제한(앱은 30초 대기)을 지키려고 재시도하지 않는다.
         this.client = key == null || key.isBlank() ? null
-                : AnthropicOkHttpClient.builder().apiKey(key).timeout(TIMEOUT).maxRetries(1).build();
+                : AnthropicOkHttpClient.builder().apiKey(key).timeout(TIMEOUT).maxRetries(0).build();
     }
 
     @Override
@@ -85,7 +85,7 @@ public class ClaudePhotoReader implements PhotoReader {
                 .mediaType(Base64ImageSource.MediaType.of(mediaType))
                 .build();
         StructuredOutputConfig<ScanResult> output = StructuredOutputConfig.<ScanResult>builder()
-                .format(ScanResult.class, JsonSchemaLocalValidation.NO)
+                .format(ScanResult.class)
                 .effort(OutputConfig.Effort.LOW)
                 .build();
         return MessageCreateParams.builder()
@@ -106,13 +106,13 @@ public class ClaudePhotoReader implements PhotoReader {
                 결제 내역만 추출해라.
 
                 각 항목의 값:
-                - amount: 결제 금액(원, 정수). 쉼표와 '원'은 뺀다.
-                - date: 사진에 보이는 날짜 그대로. 연도가 보이면 YYYY-MM-DD, 연도가 없으면 MM-DD. 날짜가 없으면 null.
-                - merchant: 가게 이름. 없으면 null.
-                - category: 아래 7종 중 가장 알맞은 하나. 애매하면 null.
+                - amount: 결제 금액(원, 정수). 쉼표와 '원'은 뺀다. 읽을 수 없으면 0.
+                - date: 사진에 보이는 날짜 그대로. 연도가 보이면 YYYY-MM-DD, 연도가 없으면 MM-DD. 날짜가 없으면 빈 문자열("").
+                - merchant: 가게 이름. 없으면 빈 문자열("").
+                - category: 아래 7종 중 가장 알맞은 하나. 확신이 없으면 빈 문자열("")이고, OTHER로 추측해 채우지 마라.
                   FOOD(식당·배달·마트 식료품), CAFE(카페·디저트), TRANSPORT(대중교통·택시·주유), \
                 SHOPPING(쇼핑·온라인 구매), HEALTH(병원·약국·동물병원), LIVING(통신·공과금·생활용품), OTHER(그 밖의 지출)
-                - refund: 취소·환불·입금이면 true, 일반 결제면 false.
+                - refund: 취소·환불·입금이면 true, 일반 결제면 false. 모르면 false.
 
                 오늘 날짜(서울)는 %s이다. 결제 내역이 아닌 사진(셀카, 빈 화면 등)이면 expenses를 빈 목록으로 돌려줘라.
                 """.formatted(today);

@@ -261,6 +261,20 @@ gcloud run services update petgyebu-backend --region="$REGION" \
 
 **확인하지 못한 것.** 실제 토스 서버와의 mTLS 핸드셰이크는 콘솔 발급 인증서로만 확인할 수 있어 인증서를 받은 뒤 처음 확인한다.
 
+## 6-4. 사진 지출 인식 비밀값 (F-M10)
+
+`POST /api/v1/expenses/photo-scan`은 Anthropic API 키(`PETGYEBU_ANTHROPIC_API_KEY`)로 사진을 읽는다. `deploy.yml`의 `secrets:`가 Secret Manager의 `petgyebu-anthropic-api-key`를 참조하므로, **이 Secret이 없으면 Cloud Run 배포가 실패한다.** 배포 전에 Secret을 만들고 실행 서비스 계정(`$RUN_SA`)에 접근 권한을 준다. 3절의 다른 비밀과 같이 서울 단일 복제로 만들고, 키 값은 화면·셸 기록·저장소에 남기지 않는다.
+
+```sh
+# Anthropic 콘솔에서 만든 API 키를 실행 후 붙여 넣고 Enter, Ctrl-D
+gcloud secrets create petgyebu-anthropic-api-key --data-file=- \
+  --replication-policy=user-managed --locations="$REGION"
+gcloud secrets add-iam-policy-binding petgyebu-anthropic-api-key \
+  --member="serviceAccount:$RUN_SA" --role=roles/secretmanager.secretAccessor
+```
+
+키 값이 비어 있으면 앱은 정상 기동하고 photo-scan만 `503 PHOTO_SCAN_UNAVAILABLE`이다. 하루 한도(기본 30회)와 모델(기본 `claude-haiku-5-5`)은 `PETGYEBU_PHOTO_SCAN_DAILY_LIMIT`, `PETGYEBU_PHOTO_SCAN_MODEL`로 바꾼다. 사진은 Anthropic(미국)으로 전송되며 서버에는 저장하지 않고 호출 횟수만 센다.
+
 ## 7. 백업
 
 Supabase Free의 백업에 기대지 않는다. 7일 동안 활동이 없으면 프로젝트가 일시정지되므로 출시 전 대기 기간에는 대시보드에서 상태를 확인한다. 운영 DB를 주기적으로 받아 안전한 곳에 보관한다(PG 17 클라이언트 필요).

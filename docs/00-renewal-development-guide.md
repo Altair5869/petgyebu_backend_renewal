@@ -94,7 +94,7 @@
 
 ## 7. 데이터 모델과 제약
 
-논리 테이블은 **`users`, `expenses`, `monthly_budgets`, `category_goals` 네 개**다. 펫 상태·월 합계·사용률을 영구 컬럼이나 별도 테이블에 저장하지 않는다.
+논리 테이블은 **`users`, `expenses`, `monthly_budgets`, `category_goals`, `photo_scan_usage` 다섯 개**다. 펫 상태·월 합계·사용률을 영구 컬럼이나 별도 테이블에 저장하지 않는다.
 
 | 테이블 | 확정된 주요 필드와 근거 |
 |---|---|
@@ -102,8 +102,9 @@
 | `expenses` | `id`, `user_id`, `amount`, `expense_date`, `category`, `memo`(`TEXT`), `created_at`, `updated_at`. `amount`는 이 테이블에서 지출액을 뜻한다. `idempotency_key`(`UUID`, NULL 허용)는 `(user_id, idempotency_key)`가 NULL이 아닐 때만 유일하다. |
 | `monthly_budgets` | `id`, `user_id`, `budget_month`(연도 포함, 해당 월 1일의 `DATE`), `amount`, `created_at`, `updated_at`. `amount`는 이 테이블에서 월 예산을 뜻한다. |
 | `category_goals` | `id`, `user_id`, `goal_month`(해당 월 1일의 `DATE`), `category`(`VARCHAR(20)`), `amount`, `created_at`, `updated_at`. `amount`는 이 테이블에서 카테고리 월 목표 금액을 뜻한다. |
+| `photo_scan_usage` | `user_id`(FK), `scan_date`(서울 날짜 `DATE`), `count`. PK `(user_id, scan_date)`. 사진으로 지출 채우기(F-M10)의 사용자별 하루 호출 수이며 사진·결과는 저장하지 않는다. 탈퇴 시 삭제한다. |
 
-- `expenses.user_id`, `monthly_budgets.user_id`, `category_goals.user_id`는 DB FK를 유지하되 `ON DELETE CASCADE`를 두지 않는다.
+- `expenses.user_id`, `monthly_budgets.user_id`, `category_goals.user_id`, `photo_scan_usage.user_id`는 DB FK를 유지하되 `ON DELETE CASCADE`를 두지 않는다.
 - `UNIQUE(provider, provider_user_id)`, `UNIQUE(user_id, budget_month)`, `UNIQUE(user_id, goal_month, category)`를 둔다. 동일 사용자·월 예산 PUT과 동일 사용자·월·카테고리 목표 PUT의 동시 요청은 단일 upsert로 한 행만 유지한다.
 - 지출 목록을 위해 `(user_id, expense_date DESC, id DESC)` 인덱스를 둔다. 내용이 같은 지출은 막지 않으며, 지출의 UNIQUE는 재시도 중복 방지용 부분 인덱스 `(user_id, idempotency_key)`(키가 NULL이 아닐 때만)뿐이다.
 - 필수 필드의 `NOT NULL`, 합의한 FK·UNIQUE는 DB에 둔다. **금액 양수, 카테고리 7개, `budget_month`의 월 첫날 정규화 같은 업무 규칙은 애플리케이션에서 검증**하며 DB `CHECK`는 두지 않는다. API를 거치지 않는 직접 DB 변경은 이 검증을 우회하므로 마이그레이션·운영 절차에서 별도 확인한다.

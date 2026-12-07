@@ -122,6 +122,18 @@ class PhotoScanApiTests {
     }
 
     @Test
+    void bodyOverEightMegabytesIsRejectedByContentLengthBeforeReading() throws Exception {
+        String token = accessToken("a");
+        String body = "x".repeat(8_388_609);
+
+        scan(token, body).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.fields[0].field").value("image"));
+        verifyNoInteractions(reader);
+        assertThat(usage()).isZero();
+    }
+
+    @Test
     void imageOfExactlyFiveMegabytesIsAccepted() throws Exception {
         String token = accessToken("a");
         when(reader.read(any(), any(), any())).thenReturn(List.of());

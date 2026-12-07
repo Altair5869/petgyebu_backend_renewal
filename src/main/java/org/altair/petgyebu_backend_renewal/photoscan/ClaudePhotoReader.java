@@ -107,7 +107,7 @@ public class ClaudePhotoReader implements PhotoReader {
 
                 각 항목의 값:
                 - amount: 결제 금액(원, 정수). 쉼표와 '원'은 뺀다. 읽을 수 없으면 0.
-                - date: 사진에 보이는 날짜 그대로. 연도가 보이면 YYYY-MM-DD, 연도가 없으면 MM-DD. 날짜가 없으면 빈 문자열("").
+                - date: 사진에 보이는 날짜 그대로. 연도가 보이면 YYYY-MM-DD, 연도가 사진에 없으면 연도를 짐작해 붙이지 말고 MM-DD. 날짜가 없으면 빈 문자열("").
                 - merchant: 가게 이름. 없으면 빈 문자열("").
                 - category: 아래 7종 중 가장 알맞은 하나. 확신이 없으면 빈 문자열("")이고, OTHER로 추측해 채우지 마라.
                   FOOD(식당·배달·마트 식료품), CAFE(카페·디저트), TRANSPORT(대중교통·택시·주유), \

@@ -136,7 +136,7 @@
 | 18 | PUT | `/api/v1/months/{month}/category-goals/{category}` | 카테고리 목표 생성·변경. 본문(`amount`, 예산 PUT과 같은 규칙) → `month` → `category` 순으로 검사한다. 그 달 예산이 필요하고 목표 합이 예산을 넘으면 409 |
 | 19 | DELETE | `/api/v1/months/{month}/category-goals/{category}` | 카테고리 목표 삭제, 목표가 없어도 204 |
 | 20 | GET | `/api/v1/months/{month}/daily-totals` | 그 달 날짜별 지출 합계(달력용). 지출이 있는 날만 담고 지출이 없어도 200 |
-| 21 | POST | `/api/v1/expenses/photo-scan` | 사진으로 지출 채우기(F-M10). `{image(base64, 5MB 이하), mediaType}` → `{items:[{amount, expenseDate, category, merchant}]}`. 읽기만 하며 저장은 앱이 지출 생성 API로 한다. 하루 한도 초과 429 `PHOTO_SCAN_LIMIT_EXCEEDED`, 읽기 장애·키 누락 503 `PHOTO_SCAN_UNAVAILABLE` |
+| 21 | POST | `/api/v1/expenses/photo-scan` | 사진으로 지출 채우기(F-M10). `{image(base64, 5MB 이하), mediaType}` → `{items:[{amount, expenseDate, dateEstimated, category, merchant}]}`. 읽기만 하며 저장은 앱이 지출 생성 API로 한다. 하루 한도 초과 429 `PHOTO_SCAN_LIMIT_EXCEEDED`, 읽기 장애·키 누락 503 `PHOTO_SCAN_UNAVAILABLE` |
 
 ### 공통 응답 필드
 

@@ -74,9 +74,20 @@ class PhotoScanApiTests {
 
         scan(token, jsonBody(b64(10), "image/jpeg")).andExpect(status().isOk())
                 .andExpect(content().json("""
-                        {"items":[{"amount":4500,"expenseDate":"2026-10-12","category":"CAFE","merchant":"스타벅스"}]}
+                        {"items":[{"amount":4500,"expenseDate":"2026-10-12","dateEstimated":false,"category":"CAFE","merchant":"스타벅스"}]}
                         """, JsonCompareMode.STRICT));
         assertThat(usage()).isEqualTo(1);
+    }
+
+    @Test
+    void 연도가_없는_날짜는_추정으로_표시해_돌려준다() throws Exception {
+        String token = accessToken("a");
+        when(reader.read(any(), eq("image/jpeg"), eq(TODAY))).thenReturn(List.of(
+                new ScannedExpense(4500L, "10-12", "스타벅스", "CAFE", false)));
+
+        scan(token, jsonBody(b64(10), "image/jpeg")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].expenseDate").value("2026-10-12"))
+                .andExpect(jsonPath("$.items[0].dateEstimated").value(true));
     }
 
     @Test

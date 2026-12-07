@@ -38,39 +38,45 @@ public final class PhotoScanItems {
             if (amount == null || amount < 1 || amount > MAX_AMOUNT) {
                 continue;
             }
-            LocalDate date = resolveDate(expense.date(), today);
+            ResolvedDate resolved = resolveDate(expense.date(), today);
+            LocalDate date = resolved.date();
             // 연도까지 읽었는데 범위 밖이면 잘못 읽은 것이므로 오늘로 바꾸지 않고 버린다.
-            if (date == null || date.isBefore(ExpenseFields.MIN_DATE) || date.isAfter(today)) {
+            if (date.isBefore(ExpenseFields.MIN_DATE) || date.isAfter(today)) {
                 continue;
             }
-            items.add(new PhotoScanItem(amount, date, category(expense.category()), merchant(expense.merchant())));
+            items.add(new PhotoScanItem(amount, date, resolved.estimated(), category(expense.category()),
+                    merchant(expense.merchant())));
         }
         return items;
     }
 
-    // 연도 없는 "MM-DD"는 오늘 이전의 가장 가까운 날짜로 본다. 못 읽은 값은 오늘이다.
+    private record ResolvedDate(LocalDate date, boolean estimated) {
+    }
+
+    // 연도 없는 "MM-DD"는 오늘 이전의 가장 가까운 날짜로 본다. 못 읽은 값은 오늘이다. 둘 다 추정으로 표시한다.
     // 연도 있는 날짜는 범위 검사를 호출한 쪽에 맡기려고 그대로 돌려준다.
-    private static LocalDate resolveDate(String text, LocalDate today) {
+    private static ResolvedDate resolveDate(String text, LocalDate today) {
+        ResolvedDate todayEstimate = new ResolvedDate(today, true);
         if (text == null) {
-            return today;
+            return todayEstimate;
         }
         String trimmed = text.trim();
         try {
             Matcher full = FULL_DATE.matcher(trimmed);
             if (full.matches()) {
-                return LocalDate.of(Integer.parseInt(full.group(1)), Integer.parseInt(full.group(2)),
-                        Integer.parseInt(full.group(3)));
+                return new ResolvedDate(LocalDate.of(Integer.parseInt(full.group(1)),
+                        Integer.parseInt(full.group(2)), Integer.parseInt(full.group(3))), false);
             }
             Matcher monthDay = MONTH_DAY.matcher(trimmed);
             if (monthDay.matches()) {
                 MonthDay md = MonthDay.of(Integer.parseInt(monthDay.group(1)), Integer.parseInt(monthDay.group(2)));
                 LocalDate candidate = md.atYear(today.getYear());
-                return candidate.isAfter(today) ? md.atYear(today.getYear() - 1) : candidate;
+                return new ResolvedDate(candidate.isAfter(today) ? md.atYear(today.getYear() - 1) : candidate, true);
             }
         } catch (DateTimeException e) {
-            return today;
+            return todayEstimate;
         }
-        return today;
+        return todayEstimate;
     }
 
     private static Category category(String text) {

@@ -39,6 +39,16 @@ class PhotoScanItemsTests {
     }
 
     @Test
+    void 연도를_추론하거나_오늘로_채운_날짜는_추정으로_표시한다() {
+        assertThat(run(withDate("12-30")).get(0).dateEstimated()).isTrue();
+        assertThat(run(withDate("01-02")).get(0).dateEstimated()).isTrue();
+        assertThat(run(withDate(null)).get(0).dateEstimated()).isTrue();
+        assertThat(run(withDate("")).get(0).dateEstimated()).isTrue();
+        assertThat(run(withDate("2026-02-30")).get(0).dateEstimated()).isTrue();
+        assertThat(run(withDate("2026-12-30")).get(0).dateEstimated()).isFalse();
+    }
+
+    @Test
     void 범위를_벗어난_연도_포함_날짜는_제외한다() {
         assertThat(run(withDate("2027-01-05"))).isEmpty();
         assertThat(run(withDate("1999-12-31"))).isEmpty();

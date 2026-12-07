@@ -46,7 +46,7 @@ API 계층은 인증된 사용자와 입력을 확인하고, 월 집계 계층�
 | 18 | `F-M08` | PUT | `/api/v1/months/{month}/category-goals/{category}` | `{amount}` → `{month, category, amount}`, 항상 200. 검사 순서 본문 → `month` → `category` → 예산. 예산 없음 409 `BUDGET_REQUIRED`, 합 초과 409 `CATEGORY_GOALS_EXCEED_BUDGET` | `category_goals`, `monthly_budgets` |
 | 19 | `F-M08` | DELETE | `/api/v1/months/{month}/category-goals/{category}` | 본인 목표 삭제 → 204, 없어도 204 | `category_goals` |
 | 20 | `F-M09` | GET | `/api/v1/months/{month}/daily-totals` | `month`, `days`(`date`, `spentAmount`, `expenseCount`), 지출 있는 날만 `date` 오름차순, 없으면 `[]`. 합은 통계와 같음 | `expenses` |
-| 21 | `F-M10` | POST | `/api/v1/expenses/photo-scan` | 본문 `{image(base64), mediaType(image/jpeg\|image/png)}` → `{items:[{amount, expenseDate, category, merchant}]}`, 200. 사진은 5MB 이하(모든 API의 요청 본문은 8MB 이하이며 넘으면 읽기 전에 필드 없는 400 `INVALID_REQUEST`), 환불은 제외, 읽은 항목이 없으면 `items: []`. 사용자·서울 날짜별 하루 한도(기본 30회)를 넘으면 429 `PHOTO_SCAN_LIMIT_EXCEEDED`, 키 누락·Anthropic 장애는 503 `PHOTO_SCAN_UNAVAILABLE`(호출은 센다). 사진은 저장하지 않는다 | `photo_scan_usage` |
+| 21 | `F-M10` | POST | `/api/v1/expenses/photo-scan` | 본문 `{image(base64), mediaType(image/jpeg\|image/png)}` → `{items:[{amount, expenseDate, dateEstimated, category, merchant}]}`, 200. 사진은 5MB 이하(모든 API의 요청 본문은 8MB 이하이며 넘으면 읽기 전에 필드 없는 400 `INVALID_REQUEST`), 환불은 제외, 연도 추론·날짜 누락은 `dateEstimated: true`, 읽은 항목이 없으면 `items: []`. 사용자·서울 날짜별 하루 한도(기본 30회)를 넘으면 429 `PHOTO_SCAN_LIMIT_EXCEEDED`, 키 누락·Anthropic 장애는 503 `PHOTO_SCAN_UNAVAILABLE`(호출은 센다). 사진은 저장하지 않는다 | `photo_scan_usage` |
 
 `PUT /users/me/pet`, 지출 조회·수정, 예산 조회·PUT, 목표 조회·PUT, 홈·통계 조회 등 본문이 있는 성공 응답은 200이다. 지출 생성은 201, 지출 삭제·목표 삭제·로그아웃·탈퇴는 204다. 로그인·갱신의 응답 필드와 오류 계약은 `00`을 따른다.
 

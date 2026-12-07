@@ -8,6 +8,7 @@ import org.altair.petgyebu_backend_renewal.common.ApiException;
 import org.altair.petgyebu_backend_renewal.common.DbErrors;
 import org.altair.petgyebu_backend_renewal.expense.ExpenseRepository;
 import org.altair.petgyebu_backend_renewal.goal.CategoryGoalRepository;
+import org.altair.petgyebu_backend_renewal.photoscan.PhotoScanUsageRepository;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,15 +25,18 @@ public class UserService {
     private final ExpenseRepository expenses;
     private final CategoryGoalRepository goals;
     private final MonthlyBudgetRepository budgets;
+    private final PhotoScanUsageRepository photoScanUsage;
     private final TransactionTemplate tx;
     private final AppleAccountRevoker appleRevoker;
 
     public UserService(UserRepository users, ExpenseRepository expenses, CategoryGoalRepository goals,
-            MonthlyBudgetRepository budgets, TransactionTemplate tx, AppleAccountRevoker appleRevoker) {
+            MonthlyBudgetRepository budgets, PhotoScanUsageRepository photoScanUsage, TransactionTemplate tx,
+            AppleAccountRevoker appleRevoker) {
         this.users = users;
         this.expenses = expenses;
         this.goals = goals;
         this.budgets = budgets;
+        this.photoScanUsage = photoScanUsage;
         this.tx = tx;
         this.appleRevoker = appleRevoker;
     }
@@ -43,7 +47,7 @@ public class UserService {
         return users.findById(userId).orElseThrow(ApiException::unauthorized);
     }
 
-    // 지출 → 월 예산 → 카테고리 목표 → 사용자 순으로 한 트랜잭션에서 삭제한다. 어느 단계든 실패하면 모두 롤백된다.
+    // 사진 인식 횟수 → 지출 → 월 예산 → 카테고리 목표 → 사용자 순으로 한 트랜잭션에서 삭제한다. 어느 단계든 실패하면 모두 롤백된다.
     // 목표 PUT은 행을 잠그지 않고 한 문장씩 실행하므로 이 순서는 교착 상태와 무관하다(목표 PUT 잠금을 없앤 뒤에도 그대로 둔다).
     // 삭제 도중 같은 사용자의 지출·목표·예산이 끼어들어 FK 위반이 나면 새 트랜잭션으로 처음부터 다시 시도한다.
     // Apple 사용자는 먼저 새 인가 코드로 Apple 토큰을 철회한다. 철회는 외부 호출이므로 DB 트랜잭션 밖에서 하고,
@@ -63,6 +67,7 @@ public class UserService {
         for (int attempt = 1; ; attempt++) {
             try {
                 tx.executeWithoutResult(status -> {
+                    photoScanUsage.deleteAllOfUser(userId);
                     expenses.deleteAllOfUser(userId);
                     budgets.deleteAllOfUser(userId);
                     goals.deleteAllOfUser(userId);

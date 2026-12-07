@@ -30,7 +30,7 @@ class FlywayBaselineSchemaTests {
 
     @BeforeEach
     void clean() {
-        jdbc.execute("TRUNCATE expenses, category_goals, monthly_budgets, users RESTART IDENTITY");
+        jdbc.execute("TRUNCATE photo_scan_usage, expenses, category_goals, monthly_budgets, users RESTART IDENTITY");
     }
 
     @Test
@@ -41,7 +41,7 @@ class FlywayBaselineSchemaTests {
                 """, String.class);
 
         assertThat(tables).containsExactlyInAnyOrder("users", "expenses", "monthly_budgets",
-                "category_goals");
+                "category_goals", "photo_scan_usage");
     }
 
     @Test

@@ -70,3 +70,4 @@ jobs:
             PETGYEBU_DEMO_PASSWORD=petgyebu-demo-password:latest
             PETGYEBU_TOSS_MTLS_CERTIFICATE=petgyebu-toss-mtls-certificate:latest
             PETGYEBU_TOSS_MTLS_PRIVATE_KEY=petgyebu-toss-mtls-private-key:latest
+            PETGYEBU_ANTHROPIC_API_KEY=petgyebu-anthropic-api-key:latest

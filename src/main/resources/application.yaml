@@ -8,6 +8,10 @@ spring:
       connection-timeout: 5000
 
 petgyebu:
+  photo-scan:
+    api-key: ${PETGYEBU_ANTHROPIC_API_KEY:}
+    model: ${PETGYEBU_PHOTO_SCAN_MODEL:claude-haiku-5-5}
+    daily-limit: ${PETGYEBU_PHOTO_SCAN_DAILY_LIMIT:30}
   cors:
     allowed-origins: ${PETGYEBU_CORS_ALLOWED_ORIGINS:}
   jwt:

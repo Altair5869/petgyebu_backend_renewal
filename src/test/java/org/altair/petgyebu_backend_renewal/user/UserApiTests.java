@@ -57,7 +57,7 @@ class UserApiTests {
 
     @BeforeEach
     void reset() {
-        jdbc.execute("TRUNCATE expenses, category_goals, monthly_budgets, users RESTART IDENTITY");
+        jdbc.execute("TRUNCATE photo_scan_usage, expenses, category_goals, monthly_budgets, users RESTART IDENTITY");
         clock.set(TestAuthConfig.START);
         revoker.reset();
     }
@@ -135,8 +135,8 @@ class UserApiTests {
 
         withdraw(access).andExpect(status().isNoContent());
 
-        assertThat(counts(1)).containsExactly(0, 0, 0, 0);
-        assertThat(counts(2)).containsExactly(1, 2, 1, 1);
+        assertThat(counts(1)).containsExactly(0, 0, 0, 0, 0);
+        assertThat(counts(2)).containsExactly(1, 2, 1, 1, 1);
     }
 
     @Test
@@ -175,8 +175,8 @@ class UserApiTests {
             pool.shutdownNow();
         }
 
-        assertThat(counts(1)).containsExactly(0, 0, 0, 0);
-        assertThat(counts(2)).containsExactly(1, 2, 1, 1);
+        assertThat(counts(1)).containsExactly(0, 0, 0, 0, 0);
+        assertThat(counts(2)).containsExactly(1, 2, 1, 1, 1);
     }
 
     @Test
@@ -189,8 +189,8 @@ class UserApiTests {
 
         userService.withdraw(1, null);
 
-        assertThat(counts(1)).containsExactly(0, 0, 0, 0);
-        assertThat(counts(2)).containsExactly(1, 2, 1, 1);
+        assertThat(counts(1)).containsExactly(0, 0, 0, 0, 0);
+        assertThat(counts(2)).containsExactly(1, 2, 1, 1, 1);
     }
 
     @Test
@@ -200,7 +200,7 @@ class UserApiTests {
 
         withdrawWithBody(access, "{\"appleAuthorizationCode\":\"ok:a1\"}").andExpect(status().isNoContent());
 
-        assertThat(counts(1)).containsExactly(0, 0, 0, 0);
+        assertThat(counts(1)).containsExactly(0, 0, 0, 0, 0);
         assertThat(revoker.calls()).isEqualTo(1);
         expectUnauthorized(me(access));
     }
@@ -221,7 +221,7 @@ class UserApiTests {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.fields[0].field").value("appleAuthorizationCode"));
 
-        assertThat(counts(1)).containsExactly(1, 2, 1, 1);
+        assertThat(counts(1)).containsExactly(1, 2, 1, 1, 1);
         assertThat(revoker.calls()).isZero();
     }
 
@@ -234,7 +234,7 @@ class UserApiTests {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("APPLE_REAUTH_FAILED"));
 
-        assertThat(counts(1)).containsExactly(1, 2, 1, 1);
+        assertThat(counts(1)).containsExactly(1, 2, 1, 1, 1);
         me(access).andExpect(status().isOk());
     }
 
@@ -247,7 +247,7 @@ class UserApiTests {
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code").value("SOCIAL_LOGIN_UNAVAILABLE"));
 
-        assertThat(counts(1)).containsExactly(1, 2, 1, 1);
+        assertThat(counts(1)).containsExactly(1, 2, 1, 1, 1);
     }
 
     @Test
@@ -257,7 +257,7 @@ class UserApiTests {
 
         withdrawWithBody(access, "{\"appleAuthorizationCode\":\"garbage\"}").andExpect(status().isNoContent());
 
-        assertThat(counts(1)).containsExactly(0, 0, 0, 0);
+        assertThat(counts(1)).containsExactly(0, 0, 0, 0, 0);
         assertThat(revoker.calls()).isZero();
     }
 
@@ -304,7 +304,7 @@ class UserApiTests {
             jdbc.execute("DROP FUNCTION fail_user_delete()");
         }
 
-        assertThat(counts(1)).containsExactly(1, 2, 1, 1);
+        assertThat(counts(1)).containsExactly(1, 2, 1, 1, 1);
     }
 
     @Test
@@ -323,8 +323,8 @@ class UserApiTests {
             dropRacingInsertTrigger();
         }
 
-        assertThat(counts(1)).containsExactly(0, 0, 0, 0);
-        assertThat(counts(2)).containsExactly(1, 2, 1, 1);
+        assertThat(counts(1)).containsExactly(0, 0, 0, 0, 0);
+        assertThat(counts(2)).containsExactly(1, 2, 1, 1, 1);
     }
 
     @Test
@@ -341,7 +341,7 @@ class UserApiTests {
             dropRacingInsertTrigger();
         }
 
-        assertThat(counts(1)).containsExactly(1, 2, 1, 1);
+        assertThat(counts(1)).containsExactly(1, 2, 1, 1, 1);
     }
 
     @Test
@@ -406,7 +406,7 @@ class UserApiTests {
         assertThat(petType(1)).isEqualTo("DOG");
         assertThat(petType(2)).isEqualTo("CAT");
         assertThat(snapshot(1)).isEqualTo(before);
-        assertThat(counts(2)).containsExactly(1, 2, 1, 1);
+        assertThat(counts(2)).containsExactly(1, 2, 1, 1, 1);
     }
 
     @Test
@@ -507,15 +507,17 @@ class UserApiTests {
                 userId);
         jdbc.update("INSERT INTO monthly_budgets (user_id, budget_month, amount) VALUES (?, '2026-10-01', 100000)",
                 userId);
+        jdbc.update("INSERT INTO photo_scan_usage (user_id, scan_date, count) VALUES (?, '2026-10-13', 3)", userId);
     }
 
-    // [users, expenses, category_goals, monthly_budgets] 행 수
+    // [users, expenses, category_goals, monthly_budgets, photo_scan_usage] 행 수
     private Integer[] counts(long userId) {
         return new Integer[] {
                 jdbc.queryForObject("SELECT count(*) FROM users WHERE id = ?", Integer.class, userId),
                 jdbc.queryForObject("SELECT count(*) FROM expenses WHERE user_id = ?", Integer.class, userId),
                 jdbc.queryForObject("SELECT count(*) FROM category_goals WHERE user_id = ?", Integer.class, userId),
-                jdbc.queryForObject("SELECT count(*) FROM monthly_budgets WHERE user_id = ?", Integer.class, userId)
+                jdbc.queryForObject("SELECT count(*) FROM monthly_budgets WHERE user_id = ?", Integer.class, userId),
+                jdbc.queryForObject("SELECT count(*) FROM photo_scan_usage WHERE user_id = ?", Integer.class, userId)
         };
     }
 

@@ -89,12 +89,12 @@
 - `device_id`는 MVP 테이블에 추가하지 않는다. 기기 관리·푸시의 목적과 식별 방식이 정해질 때 재검토한다.
 - 앱인토스 미니앱은 공급자 `TOSS`로 로그인한다(`POST /api/v1/auth/login/toss`). 미니앱이 받은 인가 코드를 `credential`로 보내면 서버가 앱인토스 파트너 API로 교환(mTLS)해 `anonKey`를 받고 이를 `provider_user_id`로 쓴다. 코드는 한 번만 쓸 수 있다. 토스가 코드를 거부하면(`4011`) `401 SOCIAL_LOGIN_FAILED`, 그 밖의 교환 실패·장애·mTLS 인증서 미설정은 `503 SOCIAL_LOGIN_UNAVAILABLE`이다. `TOSS` 탈퇴는 카카오·구글처럼 본문 없이 바로 삭제한다. 미니앱의 웹 Origin은 `PETGYEBU_CORS_ALLOWED_ORIGINS`로만 허용한다. 설정은 [배포 절차](11-deploy-runbook.md) 6-3절.
 - 로그아웃 요청은 현재 리프레시 토큰으로 서버의 활성 로그인을 지우고 204로 응답한다. 앱도 보관한 토큰을 지운다.
-- 탈퇴 시 지출 → 월 예산 → 카테고리 목표 → 사용자 순으로 **한 DB 트랜잭션에서 명시적으로 삭제**한다. DB `ON DELETE CASCADE`는 사용하지 않는다. 탈퇴 후 남은 토큰은 거부한다. 탈퇴와 겹친 지출 생성·예산 PUT이 사용자 FK 위반으로 실패하면 `401 UNAUTHORIZED`다. 탈퇴와 겹친 목표 PUT은 잠금 없이 한 문장씩 실행되므로 탈퇴가 예산을 지우고 먼저 커밋했으면 `409 BUDGET_REQUIRED`, 예산 조회 뒤 upsert 전에 사용자가 지워졌으면 사용자 FK 위반으로 `401 UNAUTHORIZED`, upsert가 먼저 커밋됐으면 200이고 그 목표 행은 탈퇴가 지운다(사용자 삭제 전에 끼어들었으면 아래 재시도로 지운다). 탈퇴 중 같은 사용자의 행이 끼어들어 FK 위반이 나면 삭제 트랜잭션을 처음부터 다시 실행한다(최대 3회, 모두 실패하면 `500 INTERNAL_ERROR`).
+- 탈퇴 시 사진 인식 호출 수 → 지출 → 월 예산 → 카테고리 목표 → 사용자 순으로 **한 DB 트랜잭션에서 명시적으로 삭제**한다. DB `ON DELETE CASCADE`는 사용하지 않는다. 탈퇴 후 남은 토큰은 거부한다. 탈퇴와 겹친 지출 생성·예산 PUT이 사용자 FK 위반으로 실패하면 `401 UNAUTHORIZED`다. 탈퇴와 겹친 목표 PUT은 잠금 없이 한 문장씩 실행되므로 탈퇴가 예산을 지우고 먼저 커밋했으면 `409 BUDGET_REQUIRED`, 예산 조회 뒤 upsert 전에 사용자가 지워졌으면 사용자 FK 위반으로 `401 UNAUTHORIZED`, upsert가 먼저 커밋됐으면 200이고 그 목표 행은 탈퇴가 지운다(사용자 삭제 전에 끼어들었으면 아래 재시도로 지운다). 탈퇴 중 같은 사용자의 행이 끼어들어 FK 위반이 나면 삭제 트랜잭션을 처음부터 다시 실행한다(최대 3회, 모두 실패하면 `500 INTERNAL_ERROR`).
 - 탈퇴 요청 본문은 선택이며 `{ "appleAuthorizationCode": "..." }`다. 카카오·구글 사용자는 본문을 무시하고 204를 돌려준다(`Content-Type: application/json`인데 JSON이 깨졌으면 공급자와 관계없이 전역 처리기가 `400 INVALID_REQUEST`를 돌려준다). Apple 사용자는 코드가 없거나 비어 있거나 4,096자를 넘으면 `400 INVALID_REQUEST`(`appleAuthorizationCode`)다. 서버는 코드를 Apple 토큰 엔드포인트로 교환하고 응답의 `id_token`을 위 Apple 검증기로 확인해 `sub`가 이 사용자의 `provider_user_id`와 같은지 본다. `invalid_grant`(코드 만료·재사용)·`id_token` 검증 실패·`sub` 불일치는 `400 APPLE_REAUTH_FAILED`(401은 앱이 세션 종료로 처리하므로 쓰지 않는다), Apple 장애·타임아웃·키 설정 누락·그 밖의 Apple 오류는 `503 SOCIAL_LOGIN_UNAVAILABLE`이며 어느 오류에서도 아무것도 지우지 않는다. 받은 `refresh_token`의 철회(`/auth/revoke`)는 DB 트랜잭션 밖에서 삭제 전에 한다. 이미 삭제된 사용자의 재요청은 Apple을 호출하지 않고 204다. Apple client secret은 요청마다 ES256 JWT(`kid`=`PETGYEBU_APPLE_KEY_ID`, `iss`=`PETGYEBU_APPLE_TEAM_ID`, `sub`=`PETGYEBU_APPLE_CLIENT_ID`, 유효 5분)로 만들며 `PETGYEBU_APPLE_PRIVATE_KEY`(`.p8` PEM)가 깨져 있으면 앱 시작이 실패한다. 키 값이 비어 있으면 앱은 뜨고 Apple 로그인도 되며 Apple 사용자 탈퇴만 503이다. `bootTestRun`의 가짜 처리기는 로그인 credential `ok:<id>`를 받고, 탈퇴 코드는 `ok:<id>`가 사용자와 맞으면 성공, `unavailable`이면 503, 그 밖은 `APPLE_REAUTH_FAILED`로 처리한다.
 
 ## 7. 데이터 모델과 제약
 
-논리 테이블은 **`users`, `expenses`, `monthly_budgets`, `category_goals` 네 개**다. 펫 상태·월 합계·사용률을 영구 컬럼이나 별도 테이블에 저장하지 않는다.
+논리 테이블은 **`users`, `expenses`, `monthly_budgets`, `category_goals`, `photo_scan_usage` 다섯 개**다. 펫 상태·월 합계·사용률을 영구 컬럼이나 별도 테이블에 저장하지 않는다.
 
 | 테이블 | 확정된 주요 필드와 근거 |
 |---|---|
@@ -102,8 +102,9 @@
 | `expenses` | `id`, `user_id`, `amount`, `expense_date`, `category`, `memo`(`TEXT`), `created_at`, `updated_at`. `amount`는 이 테이블에서 지출액을 뜻한다. `idempotency_key`(`UUID`, NULL 허용)는 `(user_id, idempotency_key)`가 NULL이 아닐 때만 유일하다. |
 | `monthly_budgets` | `id`, `user_id`, `budget_month`(연도 포함, 해당 월 1일의 `DATE`), `amount`, `created_at`, `updated_at`. `amount`는 이 테이블에서 월 예산을 뜻한다. |
 | `category_goals` | `id`, `user_id`, `goal_month`(해당 월 1일의 `DATE`), `category`(`VARCHAR(20)`), `amount`, `created_at`, `updated_at`. `amount`는 이 테이블에서 카테고리 월 목표 금액을 뜻한다. |
+| `photo_scan_usage` | `user_id`(FK), `scan_date`(서울 날짜 `DATE`), `count`. PK `(user_id, scan_date)`. 사진으로 지출 채우기(F-M10)의 사용자별 하루 호출 수이며 사진·결과는 저장하지 않는다. 탈퇴 시 삭제한다. |
 
-- `expenses.user_id`, `monthly_budgets.user_id`, `category_goals.user_id`는 DB FK를 유지하되 `ON DELETE CASCADE`를 두지 않는다.
+- `expenses.user_id`, `monthly_budgets.user_id`, `category_goals.user_id`, `photo_scan_usage.user_id`는 DB FK를 유지하되 `ON DELETE CASCADE`를 두지 않는다.
 - `UNIQUE(provider, provider_user_id)`, `UNIQUE(user_id, budget_month)`, `UNIQUE(user_id, goal_month, category)`를 둔다. 동일 사용자·월 예산 PUT과 동일 사용자·월·카테고리 목표 PUT의 동시 요청은 단일 upsert로 한 행만 유지한다.
 - 지출 목록을 위해 `(user_id, expense_date DESC, id DESC)` 인덱스를 둔다. 내용이 같은 지출은 막지 않으며, 지출의 UNIQUE는 재시도 중복 방지용 부분 인덱스 `(user_id, idempotency_key)`(키가 NULL이 아닐 때만)뿐이다.
 - 필수 필드의 `NOT NULL`, 합의한 FK·UNIQUE는 DB에 둔다. **금액 양수, 카테고리 7개, `budget_month`의 월 첫날 정규화 같은 업무 규칙은 애플리케이션에서 검증**하며 DB `CHECK`는 두지 않는다. API를 거치지 않는 직접 DB 변경은 이 검증을 우회하므로 마이그레이션·운영 절차에서 별도 확인한다.
@@ -111,7 +112,7 @@
 
 ## 8. API 경로와 응답 계약
 
-접두사는 `/api/v1`, `{month}`는 `YYYY-MM`이다. **20개 동작, 15개 고유 경로**다. 로그인 요청의 credential은 카카오 SDK 액세스 토큰·구글 ID 토큰·Apple identity token이다(스토어 앱 기준, Apple은 iOS만).
+접두사는 `/api/v1`, `{month}`는 `YYYY-MM`이다. **21개 동작, 16개 고유 경로**다. 로그인 요청의 credential은 카카오 SDK 액세스 토큰·구글 ID 토큰·Apple identity token이다(스토어 앱 기준, Apple은 iOS만).
 
 | # | 메서드 | 경로 | 확정된 용도 |
 |---:|---|---|---|
@@ -135,6 +136,7 @@
 | 18 | PUT | `/api/v1/months/{month}/category-goals/{category}` | 카테고리 목표 생성·변경. 본문(`amount`, 예산 PUT과 같은 규칙) → `month` → `category` 순으로 검사한다. 그 달 예산이 필요하고 목표 합이 예산을 넘으면 409 |
 | 19 | DELETE | `/api/v1/months/{month}/category-goals/{category}` | 카테고리 목표 삭제, 목표가 없어도 204 |
 | 20 | GET | `/api/v1/months/{month}/daily-totals` | 그 달 날짜별 지출 합계(달력용). 지출이 있는 날만 담고 지출이 없어도 200 |
+| 21 | POST | `/api/v1/expenses/photo-scan` | 사진으로 지출 채우기(F-M10). `{image(base64, 5MB 이하), mediaType}` → `{items:[{amount, expenseDate, dateEstimated, category, merchant}]}`. 읽기만 하며 저장은 앱이 지출 생성 API로 한다. 하루 한도 초과 429 `PHOTO_SCAN_LIMIT_EXCEEDED`, 읽기 장애·키 누락 503 `PHOTO_SCAN_UNAVAILABLE` |
 
 ### 공통 응답 필드
 
@@ -168,11 +170,12 @@
 - `GET /months/{month}/expenses`의 `limit` 기본값은 20, 최대 50이다. 첫 요청에는 `cursor`가 없다. 응답은 `items`와 `nextCursor`이며 마지막 페이지는 `nextCursor: null`이다.
 - 커서는 앱이 해석하지 않는 이어보기 표식이며 발급받은 사용자·월에만 유효하다. 월을 바꾸거나 지출을 생성·수정·삭제하면 앱은 커서를 버리고 첫 페이지부터 다시 조회한다. 잘못된 형식이나 다른 사용자·월의 커서는 `400 INVALID_CURSOR`다. `limit`이 1~50 밖이면 보정하지 않고 `400 INVALID_REQUEST`다. `{month}`가 미래 월이거나 2000-01 이전이면 `400 INVALID_REQUEST`다.
 - 앱은 내 정보와 현재 월 예산을 확인한 뒤 홈으로 이동한다. 설정 전 홈 호출은 `409 PET_REQUIRED` 또는 `409 BUDGET_REQUIRED`다. 둘 다 빠졌다면 펫 선택을 먼저 안내한다.
-- 공통 오류 응답은 `code`와 `message`를 가진다. 입력 오류에는 해당 필드 정보를 추가한다. 잘못된 입력은 400, 로그인 필요·무효 토큰은 401, 없거나 다른 사용자의 지출 ID는 구분 없이 `404 EXPENSE_NOT_FOUND`다. 프레임워크 단계 오류도 같은 형식이다: 없는 경로 `404 NOT_FOUND`(인증 후), 지원하지 않는 메서드 `405 METHOD_NOT_ALLOWED`(`Allow` 헤더 포함), 지원하지 않는 Content-Type `415 UNSUPPORTED_MEDIA_TYPE`, 처리되지 않은 서버 오류 `500 INTERNAL_ERROR`(내부 오류 내용은 응답에 넣지 않는다).
+- 공통 오류 응답은 `code`와 `message`를 가진다. 입력 오류에는 해당 필드 정보를 추가한다. 잘못된 입력은 400, 로그인 필요·무효 토큰은 401, 없거나 다른 사용자의 지출 ID는 구분 없이 `404 EXPENSE_NOT_FOUND`다. 프레임워크 단계 오류도 같은 형식이다: 없는 경로 `404 NOT_FOUND`(인증 후), 지원하지 않는 메서드 `405 METHOD_NOT_ALLOWED`(`Allow` 헤더 포함), 지원하지 않는 Content-Type `415 UNSUPPORTED_MEDIA_TYPE`, 처리되지 않은 서버 오류 `500 INTERNAL_ERROR`(내부 오류 내용은 응답에 넣지 않는다). 모든 요청 본문은 8MB(8,388,608바이트) 이하여야 하며, 넘으면 인증보다 먼저 본문을 읽지 않고 필드 없는 `400 INVALID_REQUEST`(`요청 본문이 너무 큽니다.`)를 돌려준다.
 - 요청 본문 필드의 JSON 타입이 틀리면(예: 로그인 `credential`이 문자열이 아님, 정수 필드에 문자열·소수 `1.5`·`1e3`, 문자열 필드에 숫자) 해당 필드를 가리키는 `400 INVALID_REQUEST`(`fields`, 메시지 `형식이 올바르지 않습니다.`)다. JSON이 깨졌거나 객체가 아니면 필드 없이 `400 INVALID_REQUEST`(`요청 본문을 읽을 수 없습니다.`)다. 정의되지 않은 속성은 무시한다.
 - `POST /expenses`의 `Idempotency-Key` 헤더는 선택이며 없으면 매번 새 지출을 만든다. 값은 표준 36자 UUID(대소문자 무관)이며 형식이 틀리면 `400 INVALID_REQUEST`(`Idempotency-Key`)다. 본문 검증이 키 형식 검증과 키 조회보다 먼저다. `POST /expenses` 본문의 틀린 필드는 `fields[]`에 모두 보고한다(순서 보장 없음). JSON 타입이 틀린 값(`amount`에 문자열·소수·불리언, `memo`에 숫자 등)은 그 필드 하나와 `형식이 올바르지 않습니다.`로 응답하고, 숫자가 든 문자열 메모(`"1234"`)는 허용한다. 정규화 후 비교하므로 `memo` 생략과 공백만 있는 문자열, `category` 생략과 `OTHER`는 같은 내용이다. 같은 사용자·같은 키에 정규화 후 `amount`·`expenseDate`·`category`·`memo`가 같으면 `200`과 기존 지출, 본문이 다르면 `409 IDEMPOTENCY_KEY_REUSED`다. 지출을 삭제하면 그 키로 다시 `201`로 만들 수 있다.
 - 월 지출 건수 상한: 사용자별로 `expenseDate`가 속한 월마다 지출은 최대 1,000건이다. 그 달이 이미 1,000건이면 `POST /expenses`는 `409 MONTHLY_EXPENSE_LIMIT_EXCEEDED`이고 행을 만들지 않는다. 검사 순서는 본문 → `Idempotency-Key` 형식 → 기존 키 재시도(가득 찬 달이어도 `200`) → 상한이다. `PATCH /expenses/{expenseId}`는 날짜가 다른 월로 바뀔 때만 대상 월을 같은 기준으로 검사하며(본문 검증 → 존재·소유 404 → 상한) 거부되면 행은 바뀌지 않는다. 같은 월 안의 수정은 상한을 보지 않는다. 잠금 없이 건수만 확인하므로 경계에서 동시에 처리 중인 생성 요청 수(인스턴스당 동시 요청 수 × 인스턴스 수)만큼 상한을 넘을 수 있다. 한 번 넘으면 이후 요청은 모두 거부된다.
 - 인증 관련 오류 코드: 입력 오류 `400 INVALID_REQUEST`(`fields` 포함), 공급자 확인 실패 `401 SOCIAL_LOGIN_FAILED`, 토큰 없음·무효·만료·종료된 로그인 `401 UNAUTHORIZED`(사유 구분 없음), 공급자 장애·응답 이상·설정 누락 `503 SOCIAL_LOGIN_UNAVAILABLE`, Apple 재인증 실패 `400 APPLE_REAUTH_FAILED`.
+- 사진 인식(F-M10) 오류 코드: 하루 한도 초과 `429 PHOTO_SCAN_LIMIT_EXCEEDED`, 읽기 장애·키 누락 `503 PHOTO_SCAN_UNAVAILABLE`. 입력 오류는 `400 INVALID_REQUEST`(`image`, `mediaType`)다.
 - 목표 규칙: 목표는 달마다 따로 정하며 다음 달로 이어지지 않는다. `{month}`는 예산과 같이 2000-01부터 서울 기준 현재 월까지만 받는다. `{category}`는 7개 값(대소문자는 지출 생성과 같다)이다. PUT 검사 순서는 본문 → `month` → `category` → 예산 존재 → 합계 한도이며, 그 달 예산이 없으면 409 `BUDGET_REQUIRED`, `(다른 카테고리 목표 합) + amount > 예산`이면 409 `CATEGORY_GOALS_EXCEED_BUDGET`(합이 예산과 같으면 허용, 행은 바뀌지 않음)이다. 이 규칙은 하나뿐이어서 예산이 이미 목표 합보다 낮은 상태에서 목표를 줄이는 PUT도 결과 합이 예산을 넘으면 막고, 목표 삭제나 예산 증액으로 푼다. 예산을 목표 합보다 낮추는 것은 허용하며 이때 목표 GET이 `goalsExceedBudget: true`를 내려 앱이 알린다. 합계 한도는 절대 불변식이 아니라 입력 가드다. 목표 PUT은 예산 행을 잠그지 않고 예산·목표를 읽어 검사한 뒤 upsert하므로, 같은 사용자·월의 동시 PUT이 함께 통과하면 목표 합이 예산을 넘을 수 있다. 이 상태는 예산을 낮춘 경우와 같이 GET의 `goalsExceedBudget: true`로 드러나고 목표 삭제나 예산 증액으로 푼다. DELETE는 예산이 없어도 400·409 없이 204이며 다른 사용자의 행은 건드리지 않는다. 펫 상태는 카테고리 목표와 무관하게 전체 예산 기준이다.
 - 지출 목록의 입력 검증 순서는 `month` → `limit` → `category` → `date` → `cursor`다. `date`가 있으면 조회 범위를 그날로 좁히며 정렬·`limit`·커서 규칙은 그대로다.
 - 성공 응답은 지출 생성 201(같은 `Idempotency-Key` 재시도는 200), 조회·수정 200, 지출 삭제·로그아웃·탈퇴 204다. 예산 PUT과 목표 PUT은 생성·변경 모두 200이며 목표 삭제는 204다.

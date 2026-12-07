@@ -3,7 +3,7 @@
 - 갱신: 2026-10-10
 - 기준 문서: [00-renewal-development-guide.md](00-renewal-development-guide.md), [01-prd.md](01-prd.md)
 - 상태: 기능별 MVP 요구사항. 수치·응답·API·데이터 계약이 충돌하면 `00-renewal-development-guide.md`를 우선한다.
-- 기능 ID: `F-M01`~`F-M09`. 이전 제품의 ID와 검토 기록은 현재 구현 기준으로 사용하지 않는다.
+- 기능 ID: `F-M01`~`F-M10`. 이전 제품의 ID와 검토 기록은 현재 구현 기준으로 사용하지 않는다.
 
 ## 공통 계약
 
@@ -24,7 +24,7 @@
 | 로그인 유지 | 앱을 닫았다 열어도 유효한 리프레시 토큰으로 로그인 상태를 이어간다. 30일간 사용하지 않아 만료되면 소셜 로그인을 다시 한다. |
 | 내 정보 | 사용자 ID, 공급자, 선택한 펫 종류를 반환한다. 펫 선택 전에는 `petType: null`이다. 마지막 소셜 로그인 성공 시 `last_login_time`을 갱신한다. |
 | 로그아웃 | 서버의 현재 활성 로그인을 무효화하고 앱에 보관한 토큰도 삭제한다. 이후 이전 액세스·리프레시 토큰은 거부된다. |
-| 탈퇴 | 사용자의 명시적 확인 뒤 지출 → 월 예산 → 카테고리 목표 → 사용자 순으로 한 DB 트랜잭션에서 삭제한다. DB 삭제 연쇄 동작에 맡기지 않는다. 실패 시 전체 삭제를 롤백하고 탈퇴 후 남은 토큰을 거부한다. 탈퇴와 겹친 지출 생성·예산 PUT이 사용자 FK 위반으로 실패하면 `401 UNAUTHORIZED`다. 탈퇴와 겹친 목표 PUT은 탈퇴가 예산을 먼저 지우므로 `409 BUDGET_REQUIRED`가 된다. 탈퇴 중 같은 사용자의 행이 끼어들어 FK 위반이 나면 삭제 트랜잭션을 처음부터 다시 실행한다(최대 3회, 모두 실패하면 `500 INTERNAL_ERROR`). Apple 사용자는 요청 본문 `appleAuthorizationCode`로 재인증하고, 서버가 코드를 교환해 `sub`를 확인한 뒤 Apple 토큰을 철회(revoke)하고 나서 삭제한다. 코드가 없거나 비었거나 4,096자를 넘으면 `400 INVALID_REQUEST`, 재인증 실패는 `400 APPLE_REAUTH_FAILED`, Apple 장애·키 설정 누락은 `503 SOCIAL_LOGIN_UNAVAILABLE`이며 어느 경우에도 아무것도 삭제하지 않는다. 카카오·구글·`DEMO` 사용자는 본문을 무시한다. |
+| 탈퇴 | 사용자의 명시적 확인 뒤 사진 인식 호출 수 → 지출 → 월 예산 → 카테고리 목표 → 사용자 순으로 한 DB 트랜잭션에서 삭제한다. DB 삭제 연쇄 동작에 맡기지 않는다. 실패 시 전체 삭제를 롤백하고 탈퇴 후 남은 토큰을 거부한다. 탈퇴와 겹친 지출 생성·예산 PUT이 사용자 FK 위반으로 실패하면 `401 UNAUTHORIZED`다. 탈퇴와 겹친 목표 PUT은 탈퇴가 예산을 먼저 지우므로 `409 BUDGET_REQUIRED`가 된다. 탈퇴 중 같은 사용자의 행이 끼어들어 FK 위반이 나면 삭제 트랜잭션을 처음부터 다시 실행한다(최대 3회, 모두 실패하면 `500 INTERNAL_ERROR`). Apple 사용자는 요청 본문 `appleAuthorizationCode`로 재인증하고, 서버가 코드를 교환해 `sub`를 확인한 뒤 Apple 토큰을 철회(revoke)하고 나서 삭제한다. 코드가 없거나 비었거나 4,096자를 넘으면 `400 INVALID_REQUEST`, 재인증 실패는 `400 APPLE_REAUTH_FAILED`, Apple 장애·키 설정 누락은 `503 SOCIAL_LOGIN_UNAVAILABLE`이며 어느 경우에도 아무것도 삭제하지 않는다. 카카오·구글·`DEMO` 사용자는 본문을 무시한다. |
 
 ## F-M02 펫 선택과 현재 상태
 
@@ -130,3 +130,12 @@
 ## MVP 제외 및 후속 결정
 
 펫 성장·레벨·경험치, 수입, 자동 금융 연동·거래 수집, 자동 분류, 푸시, 보상·상점·아이템, 사용자별 상태 경계, 변경 이력, 별도 집계 테이블은 MVP에서 제외한다. 앱인토스용 토스 로그인과 월 합계 캐시의 출시 적용·제품은 후속 결정이다. 캐시는 DB 조회를 먼저 정확하게 구현하고 측정한 뒤 월 합계만 실험하며, 출시 필수 조건으로 두지 않는다.
+
+## F-M10 사진으로 지출 채우기
+
+| 항목 | 요구사항 |
+|---|---|
+| 목표 | 영수증·결제 화면 사진 한 장에서 지출 후보를 읽어 앱이 입력을 채우게 한다. 서버는 읽기만 하고 저장은 앱이 `POST /api/v1/expenses`로 한다. |
+| 요청·응답 | `POST /api/v1/expenses/photo-scan` 본문 `{image(base64), mediaType}`(`image/jpeg`·`image/png`, 사진 5MB 이하, 요청 본문 8MB 초과는 읽기 전에 거절). 200 `{items:[{amount, expenseDate, category, merchant}]}`이며 환불은 제외하고 읽은 항목이 없으면 `items: []`다. |
+| 한도·오류 | 사용자·서울 날짜별 하루 30회(`PETGYEBU_PHOTO_SCAN_DAILY_LIMIT`), 넘으면 429 `PHOTO_SCAN_LIMIT_EXCEEDED`. 키 누락·읽기 장애는 503 `PHOTO_SCAN_UNAVAILABLE`이며 호출은 센다. 입력 오류는 400 `INVALID_REQUEST`(`image`, `mediaType`)이고 호출 수에 넣지 않는다. |
+| 범위 | 사진·결과는 저장하지 않고 호출 횟수만 `photo_scan_usage`에 둔다. 사진은 Anthropic(미국)으로 전송된다. |

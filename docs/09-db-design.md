@@ -10,12 +10,13 @@
 ```text
 users (1) ──< expenses (N)
      ├──────< monthly_budgets (N, 사용자·월마다 최대 1건)
-     └──────< category_goals (N, 사용자·월·카테고리마다 최대 1건)
+     ├──────< category_goals (N, 사용자·월·카테고리마다 최대 1건)
+     └──────< photo_scan_usage (N, 사용자·서울 날짜마다 최대 1건)
 ```
 
-논리 테이블은 **`users`, `expenses`, `monthly_budgets`, `category_goals` 네 개**다. 지출·월 예산·카테고리 목표는 사용자 ID로 소유권을 확인한다. 펫 종류는 `users`에 저장하지만 펫 상태·성장·월 지출 합계·사용률은 저장하지 않는다. 별도 펫·세션·집계·환불·변경 이력 테이블도 MVP에 두지 않는다.
+논리 테이블은 **`users`, `expenses`, `monthly_budgets`, `category_goals`, `photo_scan_usage` 다섯 개**다. 지출·월 예산·카테고리 목표·사진 인식 호출 수는 사용자 ID로 소유권을 확인한다. 펫 종류는 `users`에 저장하지만 펫 상태·성장·월 지출 합계·사용률은 저장하지 않는다. 별도 펫·세션·집계·환불·변경 이력 테이블도 MVP에 두지 않는다.
 
-외래 키는 유지하고 `ON DELETE CASCADE`는 사용하지 않는다. 회원 탈퇴는 애플리케이션이 **지출 → 월 예산 → 카테고리 목표 → 사용자** 순서로 한 DB 트랜잭션에서 명시적으로 삭제한다. 실패하면 모두 롤백한다. 탈퇴와 겹친 지출 생성·예산 PUT이 사용자 FK 위반으로 실패하면 `401 UNAUTHORIZED`다. 탈퇴와 겹친 목표 PUT은 잠금 없이 한 문장씩 실행되므로 탈퇴가 예산을 지우고 먼저 커밋했으면 `409 BUDGET_REQUIRED`, 예산 조회 뒤 upsert 전에 사용자가 지워졌으면 사용자 FK 위반으로 `401 UNAUTHORIZED`, upsert가 먼저 커밋됐으면 200이고 그 목표 행은 탈퇴가 지운다(사용자 삭제 전에 끼어들었으면 아래 재시도로 지운다). 탈퇴 중 같은 사용자의 행이 끼어들어 FK 위반이 나면 삭제 트랜잭션을 처음부터 다시 실행한다(최대 3회, 모두 실패하면 `500 INTERNAL_ERROR`). 목표 PUT은 행을 잠그지 않으므로 이 삭제 순서는 교착 상태와 무관하다. Spring Data JDBC에서는 지출·예산·목표를 사용자 객체의 컬렉션으로 묶어 자동 삭제시키지 않고 각자 ID로 다룬다.
+외래 키는 유지하고 `ON DELETE CASCADE`는 사용하지 않는다. 회원 탈퇴는 애플리케이션이 **사진 인식 호출 수 → 지출 → 월 예산 → 카테고리 목표 → 사용자** 순서로 한 DB 트랜잭션에서 명시적으로 삭제한다. 실패하면 모두 롤백한다. 탈퇴와 겹친 지출 생성·예산 PUT이 사용자 FK 위반으로 실패하면 `401 UNAUTHORIZED`다. 탈퇴와 겹친 목표 PUT은 잠금 없이 한 문장씩 실행되므로 탈퇴가 예산을 지우고 먼저 커밋했으면 `409 BUDGET_REQUIRED`, 예산 조회 뒤 upsert 전에 사용자가 지워졌으면 사용자 FK 위반으로 `401 UNAUTHORIZED`, upsert가 먼저 커밋됐으면 200이고 그 목표 행은 탈퇴가 지운다(사용자 삭제 전에 끼어들었으면 아래 재시도로 지운다). 탈퇴 중 같은 사용자의 행이 끼어들어 FK 위반이 나면 삭제 트랜잭션을 처음부터 다시 실행한다(최대 3회, 모두 실패하면 `500 INTERNAL_ERROR`). 목표 PUT은 행을 잠그지 않으므로 이 삭제 순서는 교착 상태와 무관하다. Spring Data JDBC에서는 지출·예산·목표·호출 수를 사용자 객체의 컬렉션으로 묶어 자동 삭제시키지 않고 각자 ID로 다룬다.
 
 ## 2. 테이블과 필드
 
@@ -70,6 +71,18 @@ users (1) ──< expenses (N)
 | `updated_at` | `TIMESTAMPTZ` | NOT NULL |
 
 `UNIQUE(user_id, goal_month, category)`로 사용자·월·카테고리 목표를 한 행으로 제한한다(`V3__category_goals.sql`). 동시 PUT은 `INSERT … ON CONFLICT (user_id, goal_month, category) DO UPDATE` 단일 upsert로 한 행만 남기며 `created_at`은 유지하고 `updated_at`만 갱신한다. 월 첫날 정규화와 카테고리 값 검증은 앱에서 하고 DB `CHECK`·`ON DELETE CASCADE`는 두지 않는다.
+
+### `photo_scan_usage`
+
+사진으로 지출 채우기(F-M10)의 사용자별 하루 호출 수다. 사진·base64·인식 결과는 저장하지 않고 횟수만 센다.
+
+| 컬럼 | PostgreSQL 타입 | DB 제약·의미 |
+|---|---|---|
+| `user_id` | `BIGINT` | NOT NULL; `users.id` FK |
+| `scan_date` | `DATE` | NOT NULL; 서울 날짜 |
+| `count` | `INT` | NOT NULL; 그날 호출 수(실패한 호출도 1회) |
+
+`PRIMARY KEY(user_id, scan_date)`(`V4__photo_scan_usage.sql`). 호출마다 `INSERT … ON CONFLICT (user_id, scan_date) DO UPDATE SET count = count + 1 RETURNING count` 단일 문장으로 세므로 동시 요청에도 어긋나지 않는다. 탈퇴 시 사용자 행보다 먼저 삭제하며 DB `CHECK`·`ON DELETE CASCADE`는 두지 않는다.
 
 **잠금:** 목표 합 ≤ 예산은 DB 불변식이 아니라 PUT의 입력 가드다. 목표 PUT은 트랜잭션·잠금 없이 그 사용자·월의 예산과 목표들을 읽어 합계를 검사한 다음 upsert한다. 같은 사용자·월의 동시 PUT이 함께 통과하면 목표 합이 예산을 넘을 수 있으며, 예산을 목표 합보다 낮춘 경우와 같이 GET의 `goalsExceedBudget: true`로 드러난다. 예산 PUT도 목표를 검사하거나 잠그지 않는다. 목표 삭제는 `WHERE user_id`로만 제한한다.
 
@@ -140,7 +153,7 @@ CREATE TABLE monthly_budgets (
 );
 ```
 
-`category_goals`는 기준선이 아니라 `V3__category_goals.sql`에서 추가한다.
+`category_goals`는 기준선이 아니라 `V3__category_goals.sql`에서 추가한다. `photo_scan_usage`는 `V4__photo_scan_usage.sql`에서 추가한다.
 
 ```sql
 CREATE TABLE category_goals (
@@ -152,6 +165,15 @@ CREATE TABLE category_goals (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   CONSTRAINT uq_category_goals_user_month_category UNIQUE (user_id, goal_month, category)
+);
+```
+
+```sql
+CREATE TABLE photo_scan_usage (
+  user_id BIGINT NOT NULL REFERENCES users(id),
+  scan_date DATE NOT NULL,
+  count INT NOT NULL,
+  PRIMARY KEY (user_id, scan_date)
 );
 ```
 
@@ -173,7 +195,7 @@ CREATE TABLE category_goals (
 
 ## 5. 마이그레이션과 검증
 
-- Flyway 기준선은 새 빈 PostgreSQL에 위 세 테이블만 만든다. `category_goals`는 `V3`에서 추가한다. 이전 제품의 17개 테이블 마이그레이션을 복사하거나 기존 운영 DB를 자동 변경하지 않는다.
+- Flyway 기준선은 새 빈 PostgreSQL에 위 세 테이블만 만든다. `category_goals`는 `V3`, `photo_scan_usage`는 `V4`에서 추가한다. 이전 제품의 17개 테이블 마이그레이션을 복사하거나 기존 운영 DB를 자동 변경하지 않는다.
 - 필수 DB 제약·인덱스와 동시 예산 PUT의 한 행 유지, 탈퇴 트랜잭션의 롤백, 탈퇴와 겹친 목표 PUT의 사용자 FK 위반 401, 동시 지출 PATCH의 변경 유실 없음, 다른 사용자의 지출·목표 접근 차단을 통합 테스트한다.
 - 금액·카테고리·미래 날짜·월 첫날 정규화는 애플리케이션 테스트로 검증한다. 직접 SQL 또는 운영 마이그레이션은 이 검증을 우회하므로 별도 확인한다.
 - 월 집계는 월말·연말과 서울 시간대 경계, 지출 날짜가 다른 월로 이동하는 경우를 검증한다. 캐시를 실험하면 동시 수정과 장애 시 DB 원본과의 일치 여부를 추가 확인한다.

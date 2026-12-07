@@ -266,9 +266,9 @@ gcloud run services update petgyebu-backend --region="$REGION" \
 `POST /api/v1/expenses/photo-scan`은 Anthropic API 키(`PETGYEBU_ANTHROPIC_API_KEY`)로 사진을 읽는다. `deploy.yml`의 `secrets:`가 Secret Manager의 `petgyebu-anthropic-api-key`를 참조하므로, **이 Secret이 없으면 Cloud Run 배포가 실패한다.** 배포 전에 Secret을 만들고 실행 서비스 계정(`$RUN_SA`)에 접근 권한을 준다. 3절의 다른 비밀과 같이 서울 단일 복제로 만들고, 키 값은 화면·셸 기록·저장소에 남기지 않는다.
 
 ```sh
-# Anthropic 콘솔에서 만든 API 키를 실행 후 붙여 넣고 Enter, Ctrl-D
-gcloud secrets create petgyebu-anthropic-api-key --data-file=- \
-  --replication-policy=user-managed --locations="$REGION"
+# Anthropic 콘솔에서 만든 API 키를 붙여 넣고 Enter. 입력은 화면에 보이지 않고, 끝의 줄바꿈은 값에 들어가지 않는다.
+read -rs KEY && printf %s "$KEY" | gcloud secrets create petgyebu-anthropic-api-key --data-file=- \
+  --replication-policy=user-managed --locations="$REGION"; unset KEY
 gcloud secrets add-iam-policy-binding petgyebu-anthropic-api-key \
   --member="serviceAccount:$RUN_SA" --role=roles/secretmanager.secretAccessor
 ```

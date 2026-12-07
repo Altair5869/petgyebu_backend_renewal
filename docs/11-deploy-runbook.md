@@ -261,6 +261,33 @@ gcloud run services update petgyebu-backend --region="$REGION" \
 
 **확인하지 못한 것.** 실제 토스 서버와의 mTLS 핸드셰이크는 콘솔 발급 인증서로만 확인할 수 있어 인증서를 받은 뒤 처음 확인한다.
 
+## 6-4. 사진 지출 인식 비밀값 (F-M10)
+
+`POST /api/v1/expenses/photo-scan`은 Anthropic API 키(`PETGYEBU_ANTHROPIC_API_KEY`)로 사진을 읽는다. `deploy.yml`의 `secrets:`가 Secret Manager의 `petgyebu-anthropic-api-key`를 참조하므로, **이 Secret이 없으면 Cloud Run 배포가 실패한다.** 배포 전에 Secret을 만들고 실행 서비스 계정(`$RUN_SA`)에 접근 권한을 준다. 3절의 다른 비밀과 같이 서울 단일 복제로 만들고, 키 값은 화면·셸 기록·저장소에 남기지 않는다.
+
+```sh
+# Anthropic 콘솔에서 만든 API 키를 붙여 넣고 Enter. 입력은 화면에 보이지 않고, 끝의 줄바꿈은 값에 들어가지 않는다.
+read -rs KEY && printf %s "$KEY" | gcloud secrets create petgyebu-anthropic-api-key --data-file=- \
+  --replication-policy=user-managed --locations="$REGION"; unset KEY
+gcloud secrets add-iam-policy-binding petgyebu-anthropic-api-key \
+  --member="serviceAccount:$RUN_SA" --role=roles/secretmanager.secretAccessor
+```
+
+아직 Anthropic 키가 없다면 비어 있는 값으로 Secret을 먼저 만들어 배포가 막히지 않게 한다. Secret Manager는 빈 값을 저장하지 못하므로 공백 한 칸을 넣는다. 앱이 읽을 때 공백을 잘라 빈 값으로 처리하므로 앱은 정상 기동하고 photo-scan만 `503 PHOTO_SCAN_UNAVAILABLE`이다. 접근 권한 부여(`add-iam-policy-binding`)는 위와 같이 한다.
+
+```sh
+printf ' ' | gcloud secrets create petgyebu-anthropic-api-key --data-file=- \
+  --replication-policy=user-managed --locations="$REGION"
+```
+
+나중에 실제 키가 생기면 새 버전을 추가한다. 배포가 최신 버전을 읽으므로 Cloud Run을 새 리비전으로 다시 배포해야 반영된다.
+
+```sh
+read -rs KEY && printf %s "$KEY" | gcloud secrets versions add petgyebu-anthropic-api-key --data-file=-; unset KEY
+```
+
+키 값이 비어 있으면 앱은 정상 기동하고 photo-scan만 `503 PHOTO_SCAN_UNAVAILABLE`이다. `PETGYEBU_PHOTO_SCAN_DAILY_LIMIT`이 0 이하이면 기본값 30으로 돌아가며, 이 값으로 기능을 끌 수는 없다. 하루 한도(기본 30회)와 모델(기본 `claude-haiku-5-5`)은 `PETGYEBU_PHOTO_SCAN_DAILY_LIMIT`, `PETGYEBU_PHOTO_SCAN_MODEL`로 바꾼다. 사진은 Anthropic(미국)으로 전송되며 서버에는 저장하지 않고 호출 횟수만 센다.
+
 ## 7. 백업
 
 Supabase Free의 백업에 기대지 않는다. 7일 동안 활동이 없으면 프로젝트가 일시정지되므로 출시 전 대기 기간에는 대시보드에서 상태를 확인한다. 운영 DB를 주기적으로 받아 안전한 곳에 보관한다(PG 17 클라이언트 필요).

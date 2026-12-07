@@ -45,6 +45,15 @@ public class ApiExceptionHandler {
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
     ResponseEntity<ApiError> handle(HttpMessageNotReadableException e) {
+        // 길이를 모르는 요청 본문이 한도를 넘어 읽기가 중단된 경우
+        for (Throwable t = e.getCause(); t != null; t = t.getCause()) {
+            if (t instanceof RequestBodyTooLargeException) {
+                return ResponseEntity.badRequest().body(new ApiError("INVALID_REQUEST", "요청 본문이 너무 큽니다.", null));
+            }
+            if (t.getCause() == t) {
+                break;
+            }
+        }
         // 값의 JSON 타입이 틀린 경우(경로가 있는 Jackson 예외)는 해당 필드의 형식 오류로 알린다.
         for (Throwable t = e.getCause(); t != null; t = t.getCause()) {
             if (t instanceof JacksonException je && !je.getPath().isEmpty()) {

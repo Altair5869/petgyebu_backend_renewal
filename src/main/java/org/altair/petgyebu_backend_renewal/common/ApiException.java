@@ -77,6 +77,18 @@ public class ApiException extends RuntimeException {
                 "한 달에 기록할 수 있는 지출은 최대 1,000건입니다.", null);
     }
 
+    // 사진 인식 하루 한도(서울 날짜 기준)를 넘었다.
+    public static ApiException photoScanLimitExceeded() {
+        return new ApiException(HttpStatus.TOO_MANY_REQUESTS, "PHOTO_SCAN_LIMIT_EXCEEDED",
+                "오늘은 사진 입력을 더 쓸 수 없습니다.", null);
+    }
+
+    // 키 없음, 시간 초과, Anthropic 오류 등 사진을 읽지 못했다.
+    public static ApiException photoScanUnavailable() {
+        return new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "PHOTO_SCAN_UNAVAILABLE",
+                "지금은 사진을 읽을 수 없습니다.", null);
+    }
+
     public HttpStatus status() {
         return status;
     }

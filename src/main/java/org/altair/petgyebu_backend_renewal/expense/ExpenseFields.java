@@ -6,10 +6,10 @@ import java.util.regex.Pattern;
 import org.altair.petgyebu_backend_renewal.common.ApiException;
 
 // 지출 요청의 공유 상수와 Idempotency-Key 헤더 검증. 본문 필드 검증은 DTO 제약이 맡는다.
-final class ExpenseFields {
+public final class ExpenseFields {
 
-    static final int MEMO_MAX_CODE_POINTS = 100;
-    static final LocalDate MIN_DATE = LocalDate.of(2000, 1, 1);
+    public static final int MEMO_MAX_CODE_POINTS = 100;
+    public static final LocalDate MIN_DATE = LocalDate.of(2000, 1, 1);
 
     private static final Pattern UUID_FORMAT = Pattern.compile(
             "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");

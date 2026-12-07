@@ -3,7 +3,7 @@
 - 갱신: 2026-10-11
 - 기준: [리뉴얼 개발 기준](00-renewal-development-guide.md), [기능명세](02-requirements-features.md), [스프린트 계획](06-sprint-plan.md)
 - 상태: 구현 범위·의존 관계를 보여주는 계획. 현재 코드의 구현 완료 표시가 아니다.
-- API 접두사: `/api/v1`; `{month}`는 `YYYY-MM`이다. **20개 동작, 15개 고유 경로, 4개 논리 테이블**이다.
+- API 접두사: `/api/v1`; `{month}`는 `YYYY-MM`이다. **20개 동작, 15개 고유 경로, 5개 논리 테이블**이다.
 
 ## 1. 기능과 구현 책임
 
@@ -29,7 +29,7 @@ API 계층은 인증된 사용자와 입력을 확인하고, 월 집계 계층�
 | 2 | `F-M01` | POST | `/api/v1/auth/refresh` | 현재 `refreshToken` → 두 토큰 교체, `accessExpiresInSeconds` | `users` |
 | 3 | `F-M01` | POST | `/api/v1/auth/logout` | 현재 `refreshToken`으로 활성 로그인 종료 → 204 | `users` |
 | 4 | `F-M01` | GET | `/api/v1/users/me` | `id`, `provider`(`KAKAO\|GOOGLE\|APPLE\|DEMO`), `petType`(`CAT\|DOG`); 선택 전 `petType: null` | `users` |
-| 5 | `F-M01` | DELETE | `/api/v1/users/me` | 지출 → 월 예산 → 카테고리 목표 → 사용자 순으로 한 트랜잭션에서 탈퇴 → 204. 선택 본문 `{appleAuthorizationCode}`는 Apple 사용자만 필수이며 Apple 토큰 철회 뒤 삭제한다. 오류: `400 INVALID_REQUEST`(코드 누락·빈 값·4,096자 초과), `400 APPLE_REAUTH_FAILED`(재인증 실패), `503 SOCIAL_LOGIN_UNAVAILABLE`(Apple 장애·키 누락). 오류 시 아무것도 삭제하지 않는다 | 4개 테이블 |
+| 5 | `F-M01` | DELETE | `/api/v1/users/me` | 사진 인식 호출 수 → 지출 → 월 예산 → 카테고리 목표 → 사용자 순으로 한 트랜잭션에서 탈퇴 → 204. 선택 본문 `{appleAuthorizationCode}`는 Apple 사용자만 필수이며 Apple 토큰 철회 뒤 삭제한다. 오류: `400 INVALID_REQUEST`(코드 누락·빈 값·4,096자 초과), `400 APPLE_REAUTH_FAILED`(재인증 실패), `503 SOCIAL_LOGIN_UNAVAILABLE`(Apple 장애·키 누락). 오류 시 아무것도 삭제하지 않는다 | 5개 테이블 |
 | 6 | `F-M02` | PUT | `/api/v1/users/me/pet` | `petType: CAT\|DOG` 선택·변경 → 갱신된 내 정보. 생략·`null`·그 밖의 값(대소문자 구분)은 400 `INVALID_REQUEST`(`petType`, `CAT 또는 DOG만 허용합니다.`), 문자열이 아니면 `형식이 올바르지 않습니다.` | `users` |
 | 7 | `F-M06` | GET | `/api/v1/home` | 현재 월의 `month`, `petType`, `petState`, `budgetAmount`, `spentAmount`, `usagePercent`, `budgetBalanceAmount` | `users`, `expenses`, `monthly_budgets` |
 | 8 | `F-M04` | GET | `/api/v1/months/{month}/budget` | 해당 월 `{month, amount}`; 미설정이면 `amount: null`. 2000-01~현재 월 밖·형식 오류는 400 `month` | `monthly_budgets` |
@@ -86,6 +86,6 @@ API 계층은 인증된 사용자와 입력을 확인하고, 월 집계 계층�
 | 후속 | 1 | 1 | `F-M07` | 기존 인덱스로 최대 약 6주 범위 행 조회, 마이그레이션 없음 |
 | 후속 | 3 | 2 | `F-M08` | `V3`로 `category_goals`와 `UNIQUE(user_id, goal_month, category)` 추가 |
 | 후속 | 1 | 1 | `F-M09` | 기존 `findDayAmounts`와 목록 쿼리를 재사용, 마이그레이션 없음. `date`는 기존 경로의 파라미터라 고유 경로는 1개만 늘어난다 |
-| **합계** | **20** | **15** | `F-M01`~`F-M09` | **4개 논리 테이블** |
+| **합계** | **20** | **15** | `F-M01`~`F-M09` | **5개 논리 테이블** |
 
 스프린트 수량은 구현 계획이며 코드에 해당 API가 이미 존재한다는 뜻이 아니다. 앱 화면의 정보 순서·빈 상태·과거 월 표시 규칙은 `03-user-flow.md`를 따른다.

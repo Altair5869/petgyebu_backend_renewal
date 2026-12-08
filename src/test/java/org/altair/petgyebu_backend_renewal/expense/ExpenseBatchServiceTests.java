@@ -113,6 +113,17 @@ class ExpenseBatchServiceTests {
     }
 
     @Test
+    void batchReachingExactlyTheMonthlyLimitIsAllowed() {
+        jdbc.batchUpdate("INSERT INTO expenses (user_id, amount, expense_date, category) "
+                + "VALUES (1, 1000, ?::date, 'FOOD')", Collections.nCopies(999, new Object[] {"2026-11-01"}));
+
+        var saved = service.createAll(1, List.of(req(1, "2026-11-02")), UUID.randomUUID().toString());
+
+        assertThat(saved.expenses()).hasSize(1);
+        assertThat(rows()).isEqualTo(1000);
+    }
+
+    @Test
     void failureMidwayRollsBackAllAndIs401() {
         // 777원 행을 넣기 직전에 사용자를 지워 FK 위반을 일으킨다. 앞의 행은 이미 들어간 뒤라 롤백을 확인할 수 있다.
         jdbc.execute("""

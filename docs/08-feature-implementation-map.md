@@ -3,7 +3,7 @@
 - 갱신: 2026-10-11
 - 기준: [리뉴얼 개발 기준](00-renewal-development-guide.md), [기능명세](02-requirements-features.md), [스프린트 계획](06-sprint-plan.md)
 - 상태: 구현 범위·의존 관계를 보여주는 계획. 현재 코드의 구현 완료 표시가 아니다.
-- API 접두사: `/api/v1`; `{month}`는 `YYYY-MM`이다. **21개 동작, 16개 고유 경로, 5개 논리 테이블**이다.
+- API 접두사: `/api/v1`; `{month}`는 `YYYY-MM`이다. **22개 동작, 17개 고유 경로, 5개 논리 테이블**이다.
 
 ## 1. 기능과 구현 책임
 
@@ -18,7 +18,7 @@
 | `F-M08` 카테고리 목표 | 후속 | 월별 카테고리 목표 설정·변경·삭제, 목표 합 ≤ 예산(잠금 없는 입력 가드, 동시 PUT 초과는 `goalsExceedBudget`으로 표시), 사용 현황 조회, 월 지출 목록의 카테고리 필터 | `category_goals`, `expenses`, `monthly_budgets` |
 | `F-M09` 달력 보기 | 후속 | 월별 날짜별 지출 합계(도메인 객체가 `findDayAmounts` 행으로 계산), 월 지출 목록의 `date` 필터(조회 범위를 그날로 좁힘) | `expenses` |
 | `F-M07` 소비 인사이트 | 후속 | 이번 주·지난주 같은 요일 범위 카테고리 비교, 현재 월 예산 소진 예측. 펫·예산 없이도 200 | `expenses`, `monthly_budgets` |
-| `F-M10` 사진으로 지출 채우기 | 후속 | 사진 한 장을 Anthropic으로 읽어 지출 후보 목록 반환(저장은 앱이 `POST /expenses`로), 사용자별 하루 호출 한도, 한도·장애 오류 | `photo_scan_usage` |
+| `F-M10` 사진으로 지출 채우기 | 후속 | 사진 한 장을 Anthropic으로 읽어 지출 후보 목록 반환(저장은 앱이 `POST /expenses` 또는 묶음 저장 `POST /expenses/batch`로), 사용자별 하루 호출 한도, 한도·장애 오류 | `photo_scan_usage` |
 
 API 계층은 인증된 사용자와 입력을 확인하고, 월 집계 계층은 같은 사용자·월 범위의 DB 원본 값으로 홈과 통계를 계산한다. 특정 클래스명·패키지나 토큰·커서의 내부 인코딩은 이 문서에서 고정하지 않는다. 스키마와 인덱스는 `09-db-design.md`를 따르며, 계약이 충돌하면 `00`의 데이터 계약을 우선한다.
 
@@ -47,6 +47,7 @@ API 계층은 인증된 사용자와 입력을 확인하고, 월 집계 계층�
 | 19 | `F-M08` | DELETE | `/api/v1/months/{month}/category-goals/{category}` | 본인 목표 삭제 → 204, 없어도 204 | `category_goals` |
 | 20 | `F-M09` | GET | `/api/v1/months/{month}/daily-totals` | `month`, `days`(`date`, `spentAmount`, `expenseCount`), 지출 있는 날만 `date` 오름차순, 없으면 `[]`. 합은 통계와 같음 | `expenses` |
 | 21 | `F-M10` | POST | `/api/v1/expenses/photo-scan` | 본문 `{image(base64), mediaType(image/jpeg\|image/png)}` → `{items:[{amount, expenseDate, dateEstimated, category, merchant}]}`, 200. 사진은 5MB 이하(모든 API의 요청 본문은 8MB 이하이며 넘으면 읽기 전에 필드 없는 400 `INVALID_REQUEST`), 환불은 제외, 연도 추론·날짜 누락은 `dateEstimated: true`, 읽은 항목이 없으면 `items: []`. 사용자·서울 날짜별 하루 한도(기본 30회)를 넘으면 429 `PHOTO_SCAN_LIMIT_EXCEEDED`, 키 누락·Anthropic 장애는 503 `PHOTO_SCAN_UNAVAILABLE`(호출은 센다). 사진은 저장하지 않는다 | `photo_scan_usage` |
+| 22 | `F-M10` | POST | `/api/v1/expenses/batch` | `{expenses:[{amount, expenseDate, category?, memo?}]}` 1~20건 → `{expenses:[지출...]}`, 201(같은 `Idempotency-Key`·내용 재요청은 200). 전부 저장하거나 0건 저장. 오류: `400 INVALID_REQUEST`(`expenses`, `expenses[i].<필드>`), `409 IDEMPOTENCY_KEY_REUSED`, `409 MONTHLY_EXPENSE_LIMIT_EXCEEDED`(어느 달이든 1,000건 초과) | `expenses` |
 
 `PUT /users/me/pet`, 지출 조회·수정, 예산 조회·PUT, 목표 조회·PUT, 홈·통계 조회 등 본문이 있는 성공 응답은 200이다. 지출 생성은 201, 지출 삭제·목표 삭제·로그아웃·탈퇴는 204다. 로그인·갱신의 응답 필드와 오류 계약은 `00`을 따른다.
 
@@ -89,6 +90,7 @@ API 계층은 인증된 사용자와 입력을 확인하고, 월 집계 계층�
 | 후속 | 3 | 2 | `F-M08` | `V3`로 `category_goals`와 `UNIQUE(user_id, goal_month, category)` 추가 |
 | 후속 | 1 | 1 | `F-M09` | 기존 `findDayAmounts`와 목록 쿼리를 재사용, 마이그레이션 없음. `date`는 기존 경로의 파라미터라 고유 경로는 1개만 늘어난다 |
 | 후속 | 1 | 1 | `F-M10` | `photo_scan_usage`(사용자·서울 날짜별 호출 수) 추가. 사진·결과는 저장하지 않는다 |
-| **합계** | **21** | **16** | `F-M01`~`F-M10` | **5개 논리 테이블** |
+| 후속 | 1 | 1 | `F-M10` | 사진 결과 묶음 저장(`POST /expenses/batch`). 항목별 멱등 키는 기존 `(user_id, idempotency_key)` 유니크 인덱스를 쓰며 마이그레이션 없음 |
+| **합계** | **22** | **17** | `F-M01`~`F-M10` | **5개 논리 테이블** |
 
 스프린트 수량은 구현 계획이며 코드에 해당 API가 이미 존재한다는 뜻이 아니다. 앱 화면의 정보 순서·빈 상태·과거 월 표시 규칙은 `03-user-flow.md`를 따른다.

@@ -7,7 +7,11 @@ import java.time.OffsetDateTime;
 import java.time.YearMonth;
 import java.time.format.DateTimeParseException;
 import java.util.Base64;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.altair.petgyebu_backend_renewal.common.ApiException;
@@ -15,6 +19,7 @@ import org.altair.petgyebu_backend_renewal.common.DbErrors;
 import org.altair.petgyebu_backend_renewal.common.Months;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class ExpenseService {
@@ -30,9 +35,107 @@ public class ExpenseService {
     private final ExpenseRepository expenses;
     private final Clock clock;
 
-    public ExpenseService(ExpenseRepository expenses, Clock clock) {
+    private final TransactionTemplate tx;
+
+    public ExpenseService(ExpenseRepository expenses, Clock clock, TransactionTemplate tx) {
         this.expenses = expenses;
         this.clock = clock;
+        this.tx = tx;
+    }
+
+    public record BatchResult(List<Expense> expenses, boolean created) {
+    }
+
+    // 묶음 요청 키 K와 항목 순번 i로 항목별 멱등 키를 만든다. DB 변경 없이 기존 (user_id, idempotency_key) 유니크 인덱스를 쓴다.
+    static UUID itemKey(UUID batchKey, int index) {
+        return UUID.nameUUIDFromBytes(("batch:" + batchKey + ":" + index).getBytes(StandardCharsets.UTF_8));
+    }
+
+    // 여러 건을 전부 저장하거나 한 건도 저장하지 않는다. requests는 컨트롤러에서 검증을 마쳤다(1~20건).
+    // 키가 있으면 항목 키로 재요청을 판정한다. 단건 create와 같이 월 상한 확인과 키 조회는 트랜잭션 밖에서 한다.
+    public BatchResult createAll(long userId, List<ExpenseRequest> requests, String idempotencyKey) {
+        UUID batchKey = idempotencyKey == null ? null : ExpenseFields.idempotencyKey(idempotencyKey);
+        int n = requests.size();
+        if (batchKey != null) {
+            List<Expense> replayed = findReplay(userId, batchKey, requests);
+            if (replayed != null) {
+                return new BatchResult(replayed, false);
+            }
+        }
+        requireBatchHasRoom(userId, requests);
+        OffsetDateTime now = OffsetDateTime.now(clock);
+        List<Expense> toSave = new ArrayList<>(n);
+        for (int i = 0; i < n; i++) {
+            ExpenseRequest r = requests.get(i);
+            toSave.add(new Expense(null, userId, r.amount(), r.date(), r.categoryOrDefault(), r.normalizedMemo(), now,
+                    now, batchKey == null ? null : itemKey(batchKey, i)));
+        }
+        try {
+            List<Expense> saved = tx.execute(status -> {
+                List<Expense> rows = new ArrayList<>(n);
+                for (Expense e : toSave) {
+                    rows.add(expenses.save(e));
+                }
+                return rows;
+            });
+            return new BatchResult(saved, true);
+        } catch (DataIntegrityViolationException e) {
+            // 인증 직후 동시 탈퇴로 사용자 행이 사라졌다면 단건과 같이 401. 트랜잭션은 이미 롤백됐다.
+            if (DbErrors.isForeignKeyViolation(e)) {
+                throw ApiException.unauthorized();
+            }
+            // 같은 키의 동시 요청이 먼저 커밋됐다. 새 트랜잭션에서 다시 읽어 같은 규칙으로 판정한다.
+            if (batchKey != null && DbErrors.isUniqueViolation(e)) {
+                List<Expense> replayed = findReplay(userId, batchKey, requests);
+                if (replayed != null) {
+                    return new BatchResult(replayed, false);
+                }
+            }
+            throw e;
+        }
+    }
+
+    // 항목 키 0..n과 키 n을 한 번에 읽는다. 기존 행이 없으면 null(새 요청).
+    // 하나라도 있으면 재요청이다. 항목 수가 다르거나(키 n 존재, 0..n-1 누락) 내용이 다르면 409, 같으면 요청 순서대로 돌려준다.
+    private List<Expense> findReplay(long userId, UUID batchKey, List<ExpenseRequest> requests) {
+        int n = requests.size();
+        List<UUID> keys = new ArrayList<>(n + 1);
+        for (int i = 0; i <= n; i++) {
+            keys.add(itemKey(batchKey, i));
+        }
+        Map<UUID, Expense> found = new HashMap<>();
+        for (Expense e : expenses.findByUserIdAndIdempotencyKeyIn(userId, keys)) {
+            found.put(e.idempotencyKey(), e);
+        }
+        if (found.isEmpty()) {
+            return null;
+        }
+        if (found.containsKey(keys.get(n))) {
+            throw ApiException.idempotencyKeyReused();
+        }
+        List<Expense> ordered = new ArrayList<>(n);
+        for (int i = 0; i < n; i++) {
+            Expense existing = found.get(keys.get(i));
+            if (existing == null || !existing.sameContentAs(requests.get(i))) {
+                throw ApiException.idempotencyKeyReused();
+            }
+            ordered.add(existing);
+        }
+        return ordered;
+    }
+
+    // 달별로 묶어 기존 건수 + 추가 건수가 상한을 넘으면 409. 단건과 같이 잠그지 않으므로 동시 요청만큼 근사치다.
+    private void requireBatchHasRoom(long userId, List<ExpenseRequest> requests) {
+        Map<YearMonth, Integer> added = new LinkedHashMap<>();
+        for (ExpenseRequest r : requests) {
+            added.merge(YearMonth.from(r.date()), 1, Integer::sum);
+        }
+        for (Map.Entry<YearMonth, Integer> month : added.entrySet()) {
+            Months.Range range = Months.range(month.getKey());
+            if (expenses.countInRange(userId, range.from(), range.to()) + month.getValue() > MONTHLY_EXPENSE_LIMIT) {
+                throw ApiException.monthlyExpenseLimitExceeded();
+            }
+        }
     }
 
     public record CreateResult(Expense expense, boolean created) {

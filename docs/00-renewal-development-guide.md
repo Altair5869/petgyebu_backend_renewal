@@ -112,7 +112,7 @@
 
 ## 8. API 경로와 응답 계약
 
-접두사는 `/api/v1`, `{month}`는 `YYYY-MM`이다. **22개 동작, 17개 고유 경로**다. 로그인 요청의 credential은 카카오 SDK 액세스 토큰·구글 ID 토큰·Apple identity token이다(스토어 앱 기준, Apple은 iOS만).
+접두사는 `/api/v1`, `{month}`는 `YYYY-MM`이다. **23개 동작, 18개 고유 경로**다. 로그인 요청의 credential은 카카오 SDK 액세스 토큰·구글 ID 토큰·Apple identity token이다(스토어 앱 기준, Apple은 iOS만).
 
 | # | 메서드 | 경로 | 확정된 용도 |
 |---:|---|---|---|
@@ -138,6 +138,7 @@
 | 20 | GET | `/api/v1/months/{month}/daily-totals` | 그 달 날짜별 지출 합계(달력용). 지출이 있는 날만 담고 지출이 없어도 200 |
 | 21 | POST | `/api/v1/expenses/photo-scan` | 사진으로 지출 채우기(F-M10). `{image(base64, 5MB 이하), mediaType}` → `{items:[{amount, expenseDate, dateEstimated, category, merchant}]}`. 읽기만 하며 저장은 앱이 지출 생성 API로 한다. 하루 한도 초과 429 `PHOTO_SCAN_LIMIT_EXCEEDED`, 읽기 장애·키 누락 503 `PHOTO_SCAN_UNAVAILABLE` |
 | 22 | POST | `/api/v1/expenses/batch` | 지출 묶음 생성(F-M10). `{expenses:[{amount, expenseDate, category?, memo?}]}` 1~20건, 항목 규칙은 `POST /expenses`와 같다 → `{expenses:[지출...]}`(요청 순서), 201. 전부 저장되거나 한 건도 저장되지 않는다. 비었거나 21건 이상이면 400 `INVALID_REQUEST`(`expenses`), 항목 오류는 `expenses[i].amount`처럼 0부터 센 경로다. 선택 헤더 `Idempotency-Key`(UUID)가 있으면 같은 사용자·키·내용(항목 수 포함)의 재시도는 200과 같은 목록이고, 같은 키에 항목 수나 내용이 다르면 409 `IDEMPOTENCY_KEY_REUSED`다. 묶음 저장 뒤 어느 달이든 1,000건을 넘으면 409 `MONTHLY_EXPENSE_LIMIT_EXCEEDED`이고 0건 저장한다. 항목 키는 요청 키와 순번으로 만든다(DB 변경 없음) |
+| 23 | POST | `/api/v1/expenses/batch-delete` | 지출 묶음 삭제(F-M03). `{ids:[양의 정수...]}` 1~100건, 중복 ID는 하나로 본다 → `{deletedCount}`, 200. 없는 ID와 다른 사용자의 ID는 건너뛰고 404를 내지 않으며 지운 건수에서 뺀다. 한 DELETE 문장이라 원자적이다. 비었거나 101건 이상이면 400 `INVALID_REQUEST`(`ids`), 0 이하·null 항목은 `ids[i]`(0부터)다. DB 변경 없음 |
 
 ### 공통 응답 필드
 

@@ -118,6 +118,21 @@ class ExpenseBatchDeleteApiTests {
     }
 
     @Test
+    void nonIntegerAndOverflowingIdsAreRejectedWithoutDeleting() throws Exception {
+        String a = accessToken("a");
+        long id1 = createExpense(a, 1000);
+
+        delete(a, "{\"ids\":[1.5]}").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.fields[0].field").value("ids"));
+        delete(a, "{\"ids\":[99999999999999999999]}").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.fields[0].field").value("ids"));
+
+        assertThat(remainingIds()).containsExactly(id1);
+    }
+
+    @Test
     void requiresAuthentication() throws Exception {
         mvc.perform(post("/api/v1/expenses/batch-delete").contentType(MediaType.APPLICATION_JSON)
                         .content(ids(1L)))

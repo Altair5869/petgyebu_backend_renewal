@@ -218,6 +218,11 @@ public class ExpenseService {
         }
     }
 
+    // 중복 ID는 하나로 본다. 없는 ID와 다른 사용자의 ID는 건너뛰고 실제로 지운 건수를 돌려준다.
+    public int deleteAll(long userId, List<Long> ids) {
+        return expenses.deleteAllByIds(userId, ids.stream().distinct().toList());
+    }
+
     public Page list(long userId, String monthText, int limit, String cursor, String categoryText,
             String dateText) {
         YearMonth month = Months.parsePastOrCurrent(monthText, clock);

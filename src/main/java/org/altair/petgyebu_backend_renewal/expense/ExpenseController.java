@@ -30,6 +30,9 @@ public class ExpenseController {
         }
     }
 
+    record ExpenseBatchResponse(List<ExpenseResponse> expenses) {
+    }
+
     record ExpensePageResponse(List<ExpenseResponse> items, String nextCursor) {
     }
 
@@ -47,6 +50,17 @@ public class ExpenseController {
         ExpenseService.CreateResult result = expenseService.create(authUser.userId(), request, idempotencyKey);
         return ResponseEntity.status(result.created() ? HttpStatus.CREATED : HttpStatus.OK)
                 .body(ExpenseResponse.of(result.expense()));
+    }
+
+    // 여러 건을 전부 저장하거나 한 건도 저장하지 않는다. 같은 키의 같은 재요청은 200과 기존 목록, 새로 만들면 201이다.
+    @PostMapping("/expenses/batch")
+    ResponseEntity<ExpenseBatchResponse> createBatch(@AuthenticationPrincipal AuthUser authUser,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @Valid @RequestBody ExpenseBatchRequest request) {
+        ExpenseService.BatchResult result = expenseService.createAll(authUser.userId(), request.expenses(),
+                idempotencyKey);
+        return ResponseEntity.status(result.created() ? HttpStatus.CREATED : HttpStatus.OK)
+                .body(new ExpenseBatchResponse(result.expenses().stream().map(ExpenseResponse::of).toList()));
     }
 
     @GetMapping("/months/{month}/expenses")

@@ -2,6 +2,7 @@ package org.altair.petgyebu_backend_renewal.expense;
 
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -16,6 +17,10 @@ public interface ExpenseRepository extends Repository<Expense, Long> {
     Optional<Expense> findByIdAndUserId(long id, long userId);
 
     Optional<Expense> findByUserIdAndIdempotencyKey(long userId, UUID idempotencyKey);
+
+    // 묶음 생성의 재요청 판정용. 항목 키 목록으로 한 번에 읽는다(user_id + idempotency_key 유니크 인덱스).
+    @Query("SELECT * FROM expenses WHERE user_id = :userId AND idempotency_key IN (:keys)")
+    List<Expense> findByUserIdAndIdempotencyKeyIn(long userId, Collection<UUID> keys);
 
     // PATCH 전용. set* 플래그가 true인 열만 바꾸고 나머지는 행의 최신 값을 그대로 둔다.
     // 한 문장이라 잠금 없이도 동시 수정이 서로 다른 열의 변경을 옛 값으로 덮지 않는다. 행이 없으면 빈 값이다.

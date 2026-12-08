@@ -96,6 +96,27 @@ class ExpenseBatchApiTests {
     }
 
     @Test
+    void nullItemIsFieldError() throws Exception {
+        String a = accessToken("a");
+
+        post(a, "{\"expenses\":[null]}", null).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.fields[0].field").value("expenses[0]"));
+        post(a, body(item(1000), "null"), null).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fields[0].field").value("expenses[1]"));
+        assertThat(expenseCount()).isZero();
+    }
+
+    @Test
+    void malformedIdempotencyKeyIsFieldError() throws Exception {
+        String a = accessToken("a");
+
+        post(a, body(item(1000)), "not-a-uuid").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fields[0].field").value("Idempotency-Key"));
+        assertThat(expenseCount()).isZero();
+    }
+
+    @Test
     void wrongJsonTypeIsInvalidRequest() throws Exception {
         String a = accessToken("a");
 

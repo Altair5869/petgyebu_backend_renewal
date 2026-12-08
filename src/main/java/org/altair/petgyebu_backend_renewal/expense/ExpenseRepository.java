@@ -42,6 +42,11 @@ public interface ExpenseRepository extends Repository<Expense, Long> {
     @Query("DELETE FROM expenses WHERE id = :id AND user_id = :userId")
     int delete(long id, long userId);
 
+    // 묶음 삭제. 한 문장이라 원자적이며, 없는 ID와 다른 사용자의 ID는 건너뛰고 지운 건수만 돌려준다.
+    @Modifying
+    @Query("DELETE FROM expenses WHERE user_id = :userId AND id IN (:ids)")
+    int deleteAllByIds(long userId, Collection<Long> ids);
+
     // 탈퇴 전용. 사용자의 지출 전체를 지운다.
     @Modifying
     @Query("DELETE FROM expenses WHERE user_id = :userId")

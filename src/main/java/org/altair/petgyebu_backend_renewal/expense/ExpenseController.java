@@ -33,6 +33,9 @@ public class ExpenseController {
     record ExpenseBatchResponse(List<ExpenseResponse> expenses) {
     }
 
+    record ExpenseBatchDeleteResponse(int deletedCount) {
+    }
+
     record ExpensePageResponse(List<ExpenseResponse> items, String nextCursor) {
     }
 
@@ -87,5 +90,12 @@ public class ExpenseController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void delete(@AuthenticationPrincipal AuthUser authUser, @PathVariable long expenseId) {
         expenseService.delete(authUser.userId(), expenseId);
+    }
+
+    // 선택한 지출을 한 번에 지운다. 없는 ID와 다른 사용자의 ID는 건너뛰고 404를 내지 않는다.
+    @PostMapping("/expenses/batch-delete")
+    ExpenseBatchDeleteResponse deleteBatch(@AuthenticationPrincipal AuthUser authUser,
+            @Valid @RequestBody ExpenseBatchDeleteRequest request) {
+        return new ExpenseBatchDeleteResponse(expenseService.deleteAll(authUser.userId(), request.ids()));
     }
 }

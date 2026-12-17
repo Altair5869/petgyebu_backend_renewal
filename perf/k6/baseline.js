@@ -1,7 +1,8 @@
 // 기준선 부하 측정. bootTestRun(가짜 로그인)과 perf/seed.sql로 채운 측정 전용 DB에서만 실행한다.
 // 사용: k6 run -e ENDPOINT=home -e TIER=normal perf/k6/baseline.js
-//   ENDPOINT: home | stats_current | stats_past | list_first | list_next | create | mixed
-//   TIER: normal | heavy (perf/seed.sql의 사용자 등급)
+//   ENDPOINT: home | stats_current | stats_past | stats_mixed | list_first | list_next | create | mixed
+//   TIER: normal | mid | heavy | all (perf/seed.sql의 사용자 등급, all은 등급 무관)
+//   stats_mixed: 요청마다 로그인한 사용자 중 하나와 최근 MONTHS개월 중 하나를 무작위로 고른다
 import http from 'k6/http';
 import { check } from 'k6';
 
@@ -10,6 +11,7 @@ const SEEDED_USERS = Number(__ENV.USERS || 1000);
 const ENDPOINT = __ENV.ENDPOINT || 'mixed';
 const TIER = __ENV.TIER || 'normal';
 const LOGIN_USERS = Number(__ENV.LOGIN_USERS || 50);
+const MONTHS = Number(__ENV.MONTHS || 12);
 
 export const options = {
   scenarios: {
@@ -32,7 +34,7 @@ export const options = {
   thresholds: {
     'http_req_duration{phase:measure}': ['p(99)>=0'],
     'http_req_failed{phase:measure}': ['rate>=0'],
-    ...Object.fromEntries(['home', 'stats_current', 'stats_past', 'list_first', 'list_next', 'create']
+    ...Object.fromEntries(['home', 'stats_current', 'stats_past', 'stats_mixed', 'list_first', 'list_next', 'create']
       .map((n) => [`http_req_duration{phase:measure,name:${n}}`, ['p(99)>=0']])),
   },
 };
@@ -42,7 +44,7 @@ function userIdsOf(tier) {
   const ids = [];
   for (let i = 1; i <= SEEDED_USERS && ids.length < LOGIN_USERS; i++) {
     const t = i % 100 === 0 ? 'heavy' : i % 100 < 10 ? 'mid' : 'normal';
-    if (t === tier) ids.push(i);
+    if (tier === 'all' || t === tier) ids.push(i);
   }
   return ids;
 }
@@ -66,7 +68,12 @@ export function setup() {
     if (res.status !== 200) throw new Error(`login failed for ${id}: ${res.status}`);
     return res.json('accessToken');
   });
-  return { tokens, current: seoulMonth(0), past: seoulMonth(-6), today: seoulToday() };
+  const months = Array.from({ length: MONTHS }, (_, i) => seoulMonth(-i));
+  return { tokens, months, current: seoulMonth(0), past: seoulMonth(-6), today: seoulToday() };
+}
+
+function pick(list) {
+  return list[Math.floor(Math.random() * list.length)];
 }
 
 function get(path, token, name) {
@@ -77,6 +84,7 @@ const actions = {
   home: (d, t) => get('/home', t, 'home'),
   stats_current: (d, t) => get(`/months/${d.current}/stats`, t, 'stats_current'),
   stats_past: (d, t) => get(`/months/${d.past}/stats`, t, 'stats_past'),
+  stats_mixed: (d) => get(`/months/${pick(d.months)}/stats`, pick(d.tokens), 'stats_mixed'),
   list_first: (d, t) => get(`/months/${d.current}/expenses`, t, 'list_first'),
   list_next: (d, t) => {
     const first = http.get(`${BASE_URL}/months/${d.past}/expenses`,

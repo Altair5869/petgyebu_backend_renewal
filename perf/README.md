@@ -7,11 +7,12 @@ DB 원본 조회로 구현한 홈·통계·목록·지출 생성 API의 기준�
 | `seed.sql` | 측정용 사용자·예산·지출 생성. 등급별 월 지출 건수: normal 30, mid 100, heavy 300 |
 | `explain.sql` | Repository `@Query`와 같은 쿼리의 `EXPLAIN (ANALYZE, BUFFERS)` |
 | `k6/baseline.js` | 엔드포인트별·혼합 부하 측정(워밍업 10초 + 측정 30초, VU 20) |
+| `stats-run.sh` | k6 한 번과 그 전후 `pg_stat_statements` calls 차이를 함께 저장(요청당 DB 문장 수) |
 | `results/` | 측정 결과 기록 |
 
 ## 절차
 
-측정 전용 DB에서만 실행한다. `seed.sql`은 `expenses`, `category_goals`, `monthly_budgets`, `users` 네 테이블을 `TRUNCATE`하고 `users`, `monthly_budgets`, `expenses`만 채운다(`category_goals`는 비워 둔다).
+측정 전용 DB에서만 실행한다. `seed.sql`은 `expenses`, `category_goals`, `photo_scan_usage`, `monthly_budgets`, `users` 다섯 테이블을 `TRUNCATE`하고 `users`, `monthly_budgets`, `expenses`만 채운다(`category_goals`는 비워 둔다).
 
 ```sh
 # 1. 측정용 PostgreSQL. 데이터는 tmpfs에만 두고 지울 때는 항상 -v를 붙인다.
@@ -72,3 +73,7 @@ perf/latency.sh down          # 컨테이너·네트워크를 볼륨까지 지�
 
 - toxiproxy 지연은 정수 ms이고 Docker Desktop(macOS)에서는 타이머 오차가 더해진다. 2026-11-02 보정값(`select 1` 8회 중앙값, 지연 없음 약 0.2ms): `set 1` → 약 2.0ms, `set 2` → 약 3.9ms, `set 4` → 약 5.3ms, `set 5` → 약 6.0ms. 그래서 왕복 약 2ms는 `set 1`, 약 5ms는 `set 4`로 잡고, 결과에는 설정값이 아니라 확인한 증가분을 적는다.
 - 요청당 DB 문장 수: `docker exec petgyebu-perf-pg psql -U perf -d perf -c 'select pg_stat_statements_reset()'` → k6 한 시나리오 → `select calls, query from pg_stat_statements order by calls desc`. `track_utility=on`이라 `BEGIN`·`COMMIT`·`SET`도 센다. 문장 수는 왕복 수의 근사다(드라이버가 여러 문장을 한 번에 보내면 왕복이 더 적을 수 있다).
+
+## 월별 통계 캐시 비교
+
+Redis 등 통계 캐시 실험은 [2026-12-17 기준선](results/2026-12-17-stats-before-redis.md)의 "재현 방법"을 그대로 돌려 비교한다. `stats-run.sh`는 측정 전 `pg_stat_statements`를 `perf_stmt_before` 테이블에 복사하고 실행 뒤 calls 차이를 `<이름>.statements.txt`로 남긴다. `ENDPOINT=stats_mixed`는 요청마다 로그인한 사용자 중 하나와 최근 `MONTHS`(기본 12)개월 중 하나를 무작위로 고르고, `TIER=all`은 등급과 관계없이 사용자를 고른다.

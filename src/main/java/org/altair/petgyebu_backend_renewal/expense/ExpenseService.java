@@ -17,6 +17,7 @@ import java.util.UUID;
 import org.altair.petgyebu_backend_renewal.common.ApiException;
 import org.altair.petgyebu_backend_renewal.common.DbErrors;
 import org.altair.petgyebu_backend_renewal.common.Months;
+import org.altair.petgyebu_backend_renewal.search.SearchSync;
 import org.altair.petgyebu_backend_renewal.stats.StatsCache;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
@@ -38,12 +39,15 @@ public class ExpenseService {
 
     private final TransactionTemplate tx;
     private final StatsCache statsCache;
+    private final SearchSync searchSync;
 
-    public ExpenseService(ExpenseRepository expenses, Clock clock, TransactionTemplate tx, StatsCache statsCache) {
+    public ExpenseService(ExpenseRepository expenses, Clock clock, TransactionTemplate tx, StatsCache statsCache,
+            SearchSync searchSync) {
         this.expenses = expenses;
         this.clock = clock;
         this.tx = tx;
         this.statsCache = statsCache;
+        this.searchSync = searchSync;
     }
 
     public record BatchResult(List<Expense> expenses, boolean created) {
@@ -79,6 +83,7 @@ public class ExpenseService {
                 for (Expense e : toSave) {
                     rows.add(expenses.save(e));
                 }
+                searchSync.recordChanged(rows.stream().map(Expense::id).toList());
                 return rows;
             });
             statsCache.evict(userId);
@@ -159,8 +164,13 @@ public class ExpenseService {
         requireMonthHasRoom(userId, expenseDate);
         OffsetDateTime now = OffsetDateTime.now(clock);
         try {
-            Expense saved = expenses.save(new Expense(null, userId, request.amount(), expenseDate,
-                    request.categoryOrDefault(), request.normalizedMemo(), now, now, key));
+            // 저장과 검색 색인 기록은 한 트랜잭션이다. 실패는 tx 밖으로 전파되므로 아래 catch가 새 트랜잭션에서 조회한다.
+            Expense saved = tx.execute(status -> {
+                Expense row = expenses.save(new Expense(null, userId, request.amount(), expenseDate,
+                        request.categoryOrDefault(), request.normalizedMemo(), now, now, key));
+                searchSync.recordChanged(List.of(row.id()));
+                return row;
+            });
             statsCache.evict(userId);
             return new CreateResult(saved, true);
         } catch (DataIntegrityViolationException e) {
@@ -212,24 +222,36 @@ public class ExpenseService {
                 requireMonthHasRoom(userId, newDate);
             }
         }
-        Expense updated = expenses.update(id, userId, patch.amount().isPresent(), patch.amount().orElse(null),
-                        patch.expenseDate().isPresent(), newDate, patch.category().isPresent(), patch.newCategory(),
-                        patch.memo().isPresent(), patch.newMemo(), OffsetDateTime.now(clock))
-                .orElseThrow(ApiException::expenseNotFound);
+        Expense updated = tx.execute(status -> {
+            Expense row = expenses.update(id, userId, patch.amount().isPresent(), patch.amount().orElse(null),
+                            patch.expenseDate().isPresent(), newDate, patch.category().isPresent(), patch.newCategory(),
+                            patch.memo().isPresent(), patch.newMemo(), OffsetDateTime.now(clock))
+                    .orElseThrow(ApiException::expenseNotFound);
+            searchSync.recordChanged(List.of(id));
+            return row;
+        });
         statsCache.evict(userId);
         return updated;
     }
 
     public void delete(long userId, long id) {
-        if (expenses.delete(id, userId) == 0) {
-            throw ApiException.expenseNotFound();
-        }
+        tx.executeWithoutResult(status -> {
+            if (expenses.delete(id, userId) == 0) {
+                throw ApiException.expenseNotFound();
+            }
+            searchSync.recordChanged(List.of(id));
+        });
         statsCache.evict(userId);
     }
 
     // 중복 ID는 하나로 본다. 없는 ID와 다른 사용자의 ID는 건너뛰고 실제로 지운 건수를 돌려준다.
     public int deleteAll(long userId, List<Long> ids) {
-        int deleted = expenses.deleteAllByIds(userId, ids.stream().distinct().toList());
+        List<Long> deletedIds = tx.execute(status -> {
+            List<Long> rows = expenses.deleteAllByIds(userId, ids.stream().distinct().toList());
+            searchSync.recordChanged(rows);
+            return rows;
+        });
+        int deleted = deletedIds.size();
         if (deleted > 0) {
             statsCache.evict(userId);
         }

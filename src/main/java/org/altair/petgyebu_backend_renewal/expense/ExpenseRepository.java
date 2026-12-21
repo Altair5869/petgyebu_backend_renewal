@@ -16,6 +16,10 @@ public interface ExpenseRepository extends Repository<Expense, Long> {
 
     Optional<Expense> findByIdAndUserId(long id, long userId);
 
+    // 검색 색인 작업자용. 사용자 구분 없이 id로 읽는다.
+    @Query("SELECT * FROM expenses WHERE id IN (:ids)")
+    List<Expense> findAllById(Collection<Long> ids);
+
     Optional<Expense> findByUserIdAndIdempotencyKey(long userId, UUID idempotencyKey);
 
     // 묶음 생성의 재요청 판정용. 항목 키 목록으로 한 번에 읽는다(user_id + idempotency_key 유니크 인덱스).

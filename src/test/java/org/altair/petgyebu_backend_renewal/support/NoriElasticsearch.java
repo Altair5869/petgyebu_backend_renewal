@@ -20,6 +20,7 @@ public final class NoriElasticsearch {
         return new ElasticsearchContainer(image)
                 .withEnv("xpack.security.enabled", "false")
                 .withEnv("discovery.type", "single-node")
+                .withEnv("action.auto_create_index", "false")
                 .withEnv("ES_JAVA_OPTS", "-Xms512m -Xmx512m");
     }
 }

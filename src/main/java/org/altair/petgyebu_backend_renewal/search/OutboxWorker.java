@@ -1,0 +1,94 @@
+package org.altair.petgyebu_backend_renewal.search;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
+import org.altair.petgyebu_backend_renewal.expense.Expense;
+import org.altair.petgyebu_backend_renewal.expense.ExpenseRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.scheduling.annotation.EnableScheduling;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionTemplate;
+
+// search_outbox의 대기 행을 ES에 반영한다(실험). elasticsearch 엔진일 때만 만들어지므로 스케줄링도 그때만 켜진다.
+// shortcut: apply가 한 행이라도 실패하면 배치 전체를 롤백하고 다음 주기에 다시 한다. 독이 되는 행이 있으면 막힌다.
+@Component
+@EnableScheduling
+@ConditionalOnProperty(name = "petgyebu.search.engine", havingValue = "elasticsearch")
+public class OutboxWorker {
+
+    private static final Logger log = LoggerFactory.getLogger(OutboxWorker.class);
+
+    private final JdbcTemplate jdbc;
+    private final TransactionTemplate tx;
+    private final ExpenseRepository expenses;
+    private final ExpenseIndex index;
+
+    public OutboxWorker(JdbcTemplate jdbc, TransactionTemplate tx, ExpenseRepository expenses, ExpenseIndex index) {
+        this.jdbc = jdbc;
+        this.tx = tx;
+        this.expenses = expenses;
+        this.index = index;
+    }
+
+    @Scheduled(fixedDelayString = "${petgyebu.search.outbox.poll-interval}")
+    void tick() {
+        try {
+            drainOnce();
+        } catch (Exception e) {
+            // drainOnce가 이미 행 수와 예외 종류를 warn으로 남겼다. 다음 주기에 다시 한다.
+        }
+    }
+
+    // 처리한 행 수. 실패하면 트랜잭션이 롤백되어 행은 대기 상태로 남고 예외를 그대로 던진다.
+    int drainOnce() {
+        int[] rows = {0};
+        try {
+            index.ensureIndex();
+            return tx.execute(status -> {
+                List<Long> outboxIds = new ArrayList<>();
+                Set<Long> expenseIds = new LinkedHashSet<>();
+                jdbc.query("SELECT id, expense_id FROM search_outbox WHERE processed_at IS NULL "
+                        + "ORDER BY id LIMIT 100 FOR UPDATE SKIP LOCKED", rs -> {
+                    outboxIds.add(rs.getLong("id"));
+                    expenseIds.add(rs.getLong("expense_id"));
+                });
+                rows[0] = outboxIds.size();
+                if (outboxIds.isEmpty()) {
+                    return 0;
+                }
+                List<Expense> upserts = new ArrayList<>();
+                expenses.findAllById(expenseIds).forEach(upserts::add);
+                Set<Long> deletes = new LinkedHashSet<>(expenseIds);
+                upserts.forEach(e -> deletes.remove(e.id()));
+                try {
+                    index.apply(upserts, deletes);
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+                jdbc.update("UPDATE search_outbox SET processed_at = now() WHERE id = ANY (?)",
+                        ps -> ps.setArray(1, ps.getConnection().createArrayOf("bigint", outboxIds.toArray())));
+                return outboxIds.size();
+            });
+        } catch (IOException e) {
+            log.warn("search outbox apply failed: {} rows, {}", rows[0], e.getClass().getSimpleName());
+            throw new UncheckedIOException(e);
+        } catch (RuntimeException e) {
+            log.warn("search outbox apply failed: {} rows, {}", rows[0], e.getClass().getSimpleName());
+            throw e;
+        }
+    }
+
+    @Scheduled(fixedDelay = 1, timeUnit = TimeUnit.HOURS)
+    int purgeProcessed() {
+        return jdbc.update("DELETE FROM search_outbox WHERE processed_at < now() - interval '1 day'");
+    }
+}

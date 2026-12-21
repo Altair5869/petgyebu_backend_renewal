@@ -36,8 +36,8 @@ public class ExpenseIndex {
         this.client = client;
     }
 
-    // 별칭이 없을 때만 만든다. 성공하면 기억해 이후 호출은 ES를 부르지 않는다.
-    public void ensureIndex() throws IOException {
+    // 시작 직후 작업자와 겹쳐 둘 다 만들지 않게 synchronized. 별칭이 없을 때만 만든다. 성공하면 기억해 이후 호출은 ES를 부르지 않는다.
+    public synchronized void ensureIndex() throws IOException {
         if (ensured) {
             return;
         }

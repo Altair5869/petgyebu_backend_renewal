@@ -6,8 +6,17 @@ spring:
       # 풀(운영 인스턴스당 3)이 모두 사용 중일 때 연결을 기다리는 최대 시간. 밀리초 단위(Hikari 기본 30초).
       # 오래 매달리지 않고 5초 뒤 공통 500 INTERNAL_ERROR로 빨리 실패한다.
       connection-timeout: 5000
+  data:
+    redis:
+      # 월 통계 캐시(petgyebu.stats-cache.enabled) 전용. Redis가 멈춰도 요청이 오래 매달리지 않고 DB 결과로 응답하도록 짧게 둔다.
+      # 접속 정보는 SPRING_DATA_REDIS_HOST·PORT 등 환경 변수로 넣는다.
+      timeout: 200ms
+      connect-timeout: 200ms
 
 petgyebu:
+  stats-cache:
+    # 실험 기능. 켜면 GET /months/{month}/stats 결과를 Redis에 10분 캐시하고 지출·예산 변경 시 지운다.
+    enabled: ${PETGYEBU_STATS_CACHE_ENABLED:false}
   photo-scan:
     api-key: ${PETGYEBU_ANTHROPIC_API_KEY:}
     model: ${PETGYEBU_PHOTO_SCAN_MODEL:claude-haiku-5-5}

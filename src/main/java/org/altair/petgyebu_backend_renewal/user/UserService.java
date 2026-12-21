@@ -9,6 +9,7 @@ import org.altair.petgyebu_backend_renewal.common.DbErrors;
 import org.altair.petgyebu_backend_renewal.expense.ExpenseRepository;
 import org.altair.petgyebu_backend_renewal.goal.CategoryGoalRepository;
 import org.altair.petgyebu_backend_renewal.photoscan.PhotoScanUsageRepository;
+import org.altair.petgyebu_backend_renewal.stats.StatsCache;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,10 +29,11 @@ public class UserService {
     private final PhotoScanUsageRepository photoScanUsage;
     private final TransactionTemplate tx;
     private final AppleAccountRevoker appleRevoker;
+    private final StatsCache statsCache;
 
     public UserService(UserRepository users, ExpenseRepository expenses, CategoryGoalRepository goals,
             MonthlyBudgetRepository budgets, PhotoScanUsageRepository photoScanUsage, TransactionTemplate tx,
-            AppleAccountRevoker appleRevoker) {
+            AppleAccountRevoker appleRevoker, StatsCache statsCache) {
         this.users = users;
         this.expenses = expenses;
         this.goals = goals;
@@ -39,6 +41,7 @@ public class UserService {
         this.photoScanUsage = photoScanUsage;
         this.tx = tx;
         this.appleRevoker = appleRevoker;
+        this.statsCache = statsCache;
     }
 
     // 인증 직후 행이 사라졌다면(동시 탈퇴) 종료된 로그인과 같이 취급한다.
@@ -73,6 +76,7 @@ public class UserService {
                     goals.deleteAllOfUser(userId);
                     users.deleteUser(userId);
                 });
+                statsCache.evict(userId);
                 return;
             } catch (DataIntegrityViolationException e) {
                 if (attempt >= WITHDRAW_ATTEMPTS || !DbErrors.isForeignKeyViolation(e)) {

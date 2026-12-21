@@ -17,6 +17,7 @@ import java.util.UUID;
 import org.altair.petgyebu_backend_renewal.common.ApiException;
 import org.altair.petgyebu_backend_renewal.common.DbErrors;
 import org.altair.petgyebu_backend_renewal.common.Months;
+import org.altair.petgyebu_backend_renewal.stats.StatsCache;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -36,11 +37,13 @@ public class ExpenseService {
     private final Clock clock;
 
     private final TransactionTemplate tx;
+    private final StatsCache statsCache;
 
-    public ExpenseService(ExpenseRepository expenses, Clock clock, TransactionTemplate tx) {
+    public ExpenseService(ExpenseRepository expenses, Clock clock, TransactionTemplate tx, StatsCache statsCache) {
         this.expenses = expenses;
         this.clock = clock;
         this.tx = tx;
+        this.statsCache = statsCache;
     }
 
     public record BatchResult(List<Expense> expenses, boolean created) {
@@ -78,6 +81,7 @@ public class ExpenseService {
                 }
                 return rows;
             });
+            statsCache.evict(userId);
             return new BatchResult(saved, true);
         } catch (DataIntegrityViolationException e) {
             // 인증 직후 동시 탈퇴로 사용자 행이 사라졌다면 단건과 같이 401. 트랜잭션은 이미 롤백됐다.
@@ -155,8 +159,10 @@ public class ExpenseService {
         requireMonthHasRoom(userId, expenseDate);
         OffsetDateTime now = OffsetDateTime.now(clock);
         try {
-            return new CreateResult(expenses.save(new Expense(null, userId, request.amount(), expenseDate,
-                    request.categoryOrDefault(), request.normalizedMemo(), now, now, key)), true);
+            Expense saved = expenses.save(new Expense(null, userId, request.amount(), expenseDate,
+                    request.categoryOrDefault(), request.normalizedMemo(), now, now, key));
+            statsCache.evict(userId);
+            return new CreateResult(saved, true);
         } catch (DataIntegrityViolationException e) {
             // 인증 직후 동시 탈퇴로 사용자 행이 사라졌다면 /users/me와 같이 401로 응답한다.
             if (DbErrors.isForeignKeyViolation(e)) {
@@ -206,21 +212,28 @@ public class ExpenseService {
                 requireMonthHasRoom(userId, newDate);
             }
         }
-        return expenses.update(id, userId, patch.amount().isPresent(), patch.amount().orElse(null),
+        Expense updated = expenses.update(id, userId, patch.amount().isPresent(), patch.amount().orElse(null),
                         patch.expenseDate().isPresent(), newDate, patch.category().isPresent(), patch.newCategory(),
                         patch.memo().isPresent(), patch.newMemo(), OffsetDateTime.now(clock))
                 .orElseThrow(ApiException::expenseNotFound);
+        statsCache.evict(userId);
+        return updated;
     }
 
     public void delete(long userId, long id) {
         if (expenses.delete(id, userId) == 0) {
             throw ApiException.expenseNotFound();
         }
+        statsCache.evict(userId);
     }
 
     // 중복 ID는 하나로 본다. 없는 ID와 다른 사용자의 ID는 건너뛰고 실제로 지운 건수를 돌려준다.
     public int deleteAll(long userId, List<Long> ids) {
-        return expenses.deleteAllByIds(userId, ids.stream().distinct().toList());
+        int deleted = expenses.deleteAllByIds(userId, ids.stream().distinct().toList());
+        if (deleted > 0) {
+            statsCache.evict(userId);
+        }
+        return deleted;
     }
 
     public Page list(long userId, String monthText, int limit, String cursor, String categoryText,

@@ -101,12 +101,19 @@ class ReindexerTests {
             }
         }));
         assertThat(held.await(30, TimeUnit.SECONDS)).isTrue();
+        // T 이전에 시작해 bulk 읽기 뒤 커밋한 쓰기를 흉내 낸다: bulk에도 재생(created_at >= T)에도 잡히지 않는다.
+        insert("간식");
+        jdbc.update("INSERT INTO search_outbox (expense_id, created_at) VALUES (2, now() - interval '1 hour')");
 
         int drained = CompletableFuture.supplyAsync(worker::drainOnce).get(30, TimeUnit.SECONDS);
         release.countDown();
         reindex.get(30, TimeUnit.SECONDS);
 
         assertThat(drained).isZero();
+        assertThat(hits("간식")).isZero();
+        assertThat(worker.drainOnce()).isPositive();
+        assertThat(hits("간식")).isEqualTo(1);
+        assertThat(index.indicesBehindAlias()).containsExactly("expenses_v2");
     }
 
     private void insert(String... memos) {

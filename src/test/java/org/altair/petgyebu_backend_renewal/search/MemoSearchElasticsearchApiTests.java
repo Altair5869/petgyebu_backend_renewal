@@ -90,6 +90,19 @@ class MemoSearchElasticsearchApiTests {
                 .andExpect(jsonPath("$.totalCount").value(1));
     }
 
+    // 측정용으로 분석기를 손대지 않은 nori의 특성을 고정한다(R11). _analyze 결과: "병원비" 단독은 [병, 원비],
+    // "병원비 결제"는 [병원, 비, 결제], "병원비 냈다"는 [병원, 비, ...]. 질의는 +memo:병 +memo:원비라 문서 토큰과 겹치지 않는다.
+    @Test
+    void noriSegmentsStandaloneWordDifferentlySoItMissesLongerMemos() throws Exception {
+        String a = accessToken("a");
+        index(1, "2026-10-02", 1000, "병원비 결제");
+        index(1, "2026-10-03", 2000, "병원비 냈다");
+
+        search(a, "q", "병원비")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalCount").value(0));
+    }
+
     @Test
     void neverReturnsOtherUsersExpenses() throws Exception {
         String a = accessToken("a");

@@ -131,6 +131,17 @@ class OutboxWorkerTests {
     }
 
     @Test
+    void oneTickDrainsMoreThanOneBatch() {
+        jdbc.update("INSERT INTO search_outbox (expense_id) SELECT g FROM generate_series(1, ?) g",
+                OutboxWorker.BATCH * 2 + 1);
+
+        worker.tick();
+
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM search_outbox WHERE processed_at IS NULL",
+                Long.class)).isZero();
+    }
+
+    @Test
     void purgeDeletesOnlyRowsProcessedOverADayAgo() {
         jdbc.update("INSERT INTO search_outbox (expense_id, processed_at) VALUES (1, now() - interval '25 hours')");
         jdbc.update("INSERT INTO search_outbox (expense_id, processed_at) VALUES (2, now() - interval '1 hour')");
@@ -160,14 +171,14 @@ class OutboxWorkerTests {
     }
 
     @Test
-    void withdrawalRecordsOutboxRowsSoLateWorkerCannotResurrectDocuments() throws Exception {
+    void withdrawalRecordsOutboxRowsForAllUsersExpensesAndDrainRemovesTheirDocs() throws Exception {
         String a = accessToken("a");
         String b = accessToken("b");
         long a1 = create(a, "사료 a1");
         long a2 = create(a, "사료 a2");
         create(b, "사료 b");
         long userA = jdbc.queryForObject("SELECT id FROM users ORDER BY id LIMIT 1", Long.class);
-        // 탈퇴 전에 대기 행을 읽은 작업자를 흉내 낸다: 아직 색인되지 않은 채 탈퇴한다.
+        // 아직 색인되지 않은 채 탈퇴한다. 탈퇴가 남긴 행을 작업자가 처리하면 그 사용자의 문서가 없어야 한다.
         mvc.perform(delete("/api/v1/users/me").header("Authorization", "Bearer " + a))
                 .andExpect(status().is2xxSuccessful());
         assertThat(jdbc.queryForList("SELECT expense_id FROM search_outbox ORDER BY id DESC LIMIT 2", Long.class))
@@ -185,10 +196,13 @@ class OutboxWorkerTests {
         create(a, "사료");
         try (var lockHolder = jdbc.getDataSource().getConnection()) {
             lockHolder.createStatement().execute("SELECT pg_advisory_lock(7302021001)");
-            assertThat(worker.drainOnce()).isZero();
-            assertThat(jdbc.queryForObject("SELECT count(*) FROM search_outbox WHERE processed_at IS NULL",
-                    Long.class)).isEqualTo(1);
-            lockHolder.createStatement().execute("SELECT pg_advisory_unlock(7302021001)");
+            try {
+                assertThat(worker.drainOnce()).isZero();
+                assertThat(jdbc.queryForObject("SELECT count(*) FROM search_outbox WHERE processed_at IS NULL",
+                        Long.class)).isEqualTo(1);
+            } finally {
+                lockHolder.createStatement().execute("SELECT pg_advisory_unlock(7302021001)");
+            }
         }
         assertThat(worker.drainOnce()).isEqualTo(1);
     }

@@ -19,7 +19,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
 // 새 버전 인덱스에 전부 다시 넣고 별칭을 옮긴다(실험). 전체가 작업자 잠금을 쥔 한 트랜잭션이라 작업자가 옛 인덱스에 쓰거나 재생과 겹치지 않는다.
-// shortcut: 기준 시각 T는 트랜잭션 시작 시각이다. T 이전에 시작해 아직 커밋 안 한 쓰기는 읽기와 재생에서 모두 빠질 수 있다, 쓰기를 멈추고 돌리거나 T에 여유를 둔다.
+// shortcut: 기준 시각 T는 트랜잭션 시작 시각이다. T 이전에 시작해 bulk 읽기 뒤 커밋한 쓰기는 읽기와 재생에서 빠지지만, 그 outbox 행은 대기로 남아
+// 재색인 커밋 뒤(그동안 작업자는 잠금에 막힌다) 작업자가 새 별칭에 반영한다. 유실은 없고 반영만 늦다, 그 지연이 문제면 쓰기를 멈추고 돌린다.
 @Component
 @ConditionalOnProperty(name = "petgyebu.search.engine", havingValue = "elasticsearch")
 public class Reindexer implements ApplicationRunner {

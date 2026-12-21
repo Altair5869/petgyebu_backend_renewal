@@ -29,6 +29,7 @@ public class OutboxWorker {
     private static final Logger log = LoggerFactory.getLogger(OutboxWorker.class);
     // 클러스터 전체에서 작업자를 하나로 만든다. SKIP LOCKED만으로는 같은 지출의 서로 다른 행을 두 작업자가 나눠 잡아 옛 메모가 늦게 덮을 수 있다.
     static final long WORKER_LOCK = 7_302_021_001L;
+    static final int BATCH = 100;
 
     private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
@@ -46,7 +47,9 @@ public class OutboxWorker {
             initialDelayString = "${petgyebu.search.outbox.poll-interval}")
     void tick() {
         try {
-            drainOnce();
+            // 배치가 꽉 차면 대기 행이 더 있을 수 있어 바로 이어서 처리한다. 주기마다 100행으로 처리량이 묶이지 않게 한다.
+            while (drainOnce() == BATCH) {
+            }
         } catch (Exception e) {
             // drainOnce가 이미 행 수와 예외 종류를 warn으로 남겼다. 다음 주기에 다시 한다.
         }
@@ -65,7 +68,7 @@ public class OutboxWorker {
                 List<Long> outboxIds = new ArrayList<>();
                 Set<Long> expenseIds = new LinkedHashSet<>();
                 jdbc.query("SELECT id, expense_id FROM search_outbox WHERE processed_at IS NULL "
-                        + "ORDER BY id LIMIT 100 FOR UPDATE SKIP LOCKED", rs -> {
+                        + "ORDER BY id LIMIT " + BATCH + " FOR UPDATE SKIP LOCKED", rs -> {
                     outboxIds.add(rs.getLong("id"));
                     expenseIds.add(rs.getLong("expense_id"));
                 });

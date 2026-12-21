@@ -100,7 +100,7 @@ perf/search-app.sh postgres          # 터미널 하나를 차지한다. Flyway�
 docker exec -i petgyebu-perf-pg psql -U perf -d perf -v users=200 -v months=12 -f - < perf/seed.sql
 docker exec -i petgyebu-perf-pg psql -U perf -d perf -f - < perf/seed-memos.sql
 
-# 엔진별 측정(앱만 바꿔 띄운다). 아래 세 줄은 postgres 모드 예. ES 모드는 perf/search-app.sh elasticsearch로 띄우면
+# 엔진별 측정(앱만 바꿔 띄운다). 아래 두 줄은 postgres 모드 예. ES 모드는 perf/search-app.sh elasticsearch로 띄우면
 # 시작 때 전체 재색인하므로 시드 뒤에 반드시 한 번 껐다 켠다.
 perf/search-quality.sh 100 /tmp/quality-pg.md postgres
 k6 run -e ENDPOINT=search -e Q_SET=common -e TIER=normal perf/k6/baseline.js
@@ -117,5 +117,6 @@ perf/latency.sh down
 - `search-quality.sh`는 질의마다 받은 ID 수·고유 수를 API `totalCount`와 비교해 CHECK 열에 쓰고, FAIL이 있으면 비정상 종료한다.
 - `search` 액션의 `Q_SET`: `common`은 뜻 정답이 있는 주제어, `rare`는 `meaning_tag`가 `-`인 부분 문자열·어미·주제 밖 단어다.
 - 다른 프로세스가 8090을 쓰고 있으면 앱과 스크립트에 `PORT=8091`을 같이 준다(k6는 `-e BASE_URL=http://localhost:8091/api/v1`).
+- 측정 중에는 ES 클라이언트의 `tracer` 로거를 TRACE로 켜지 않는다. 요청 본문(검색어 포함)을 로그에 남긴다.
 - `search-lag.sh`는 50ms 간격 조회와 `perl` 타이머를 쓰므로 값에 조회 시간이 포함된다. 기본 워커 폴링 주기는 1초다(`PETGYEBU_SEARCH_POLL_INTERVAL`).
 - `search-outage.sh`는 ES 컨테이너를 `docker stop`/`start`하고 사용자 한 명(`UID_`, 기본 100)의 DB·ES (id, memo)를 비교한다.

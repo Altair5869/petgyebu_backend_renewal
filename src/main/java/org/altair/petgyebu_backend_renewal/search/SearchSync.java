@@ -35,8 +35,8 @@ public class SearchSync {
                 .map(id -> new Object[] {id}).toList());
     }
 
-    // 탈퇴 커밋 뒤 그 사용자의 색인 문서를 지운다. 실패해도 탈퇴는 이미 끝났으므로 삼킨다.
-    // shortcut: 실패하면 문서가 남는다(조회는 userId 필터와 세션 확인으로 막힌다). 허용 못 하면 outbox에 사용자 이벤트를 둔다.
+    // 탈퇴 커밋 뒤 그 사용자의 색인 문서를 바로 지우는 빠른 경로다. 탈퇴 트랜잭션이 지출마다 outbox 행을 남기므로
+    // 여기서 실패해도 다음 작업자 주기에 문서가 지워진다. 실패는 로그만 남기고 삼킨다.
     public void userWithdrawn(long userId) {
         if (!enabled) {
             return;

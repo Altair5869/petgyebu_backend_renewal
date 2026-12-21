@@ -13,6 +13,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -35,6 +36,7 @@ class SearchOutboxPostgresModeTests {
     @Autowired MockMvc mvc;
     @Autowired MutableClock clock;
     @Autowired JdbcTemplate jdbc;
+    @Autowired ApplicationContext context;
 
     @BeforeEach
     void reset() {
@@ -55,5 +57,12 @@ class SearchOutboxPostgresModeTests {
                 .andExpect(status().isCreated());
 
         assertThat(jdbc.queryForObject("SELECT count(*) FROM search_outbox", Integer.class)).isZero();
+    }
+
+    @Test
+    void postgresModeCreatesNoElasticsearchBeans() {
+        assertThat(context.getBeanNamesForType(OutboxWorker.class)).isEmpty();
+        assertThat(context.getBeanNamesForType(ExpenseIndex.class)).isEmpty();
+        assertThat(context.getBeanNamesForType(Reindexer.class)).isEmpty();
     }
 }

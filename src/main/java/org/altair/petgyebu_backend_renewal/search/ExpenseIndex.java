@@ -1,6 +1,7 @@
 package org.altair.petgyebu_backend_renewal.search;
 
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
+import co.elastic.clients.elasticsearch._types.Conflicts;
 import co.elastic.clients.elasticsearch._types.FieldValue;
 import co.elastic.clients.elasticsearch._types.SortOrder;
 import co.elastic.clients.elasticsearch._types.query_dsl.Operator;
@@ -30,6 +31,7 @@ public class ExpenseIndex {
     public static final String ALIAS = "expenses";
 
     private final ElasticsearchClient client;
+    // 한 번 성공하면 되돌리지 않는다. 밖에서 인덱스를 지우면 재시작해야 하고, 그동안 대기 행은 그대로 남는다.
     private volatile boolean ensured;
 
     public ExpenseIndex(ElasticsearchClient client) {
@@ -90,7 +92,7 @@ public class ExpenseIndex {
     }
 
     public void deleteUser(long userId) throws IOException {
-        client.deleteByQuery(d -> d.index(ALIAS)
+        client.deleteByQuery(d -> d.index(ALIAS).conflicts(Conflicts.Proceed)
                 .query(q -> q.term(t -> t.field("user_id").value(userId))));
     }
 

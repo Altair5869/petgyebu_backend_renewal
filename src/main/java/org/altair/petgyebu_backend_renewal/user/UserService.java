@@ -74,7 +74,8 @@ public class UserService {
             try {
                 tx.executeWithoutResult(status -> {
                     photoScanUsage.deleteAllOfUser(userId);
-                    expenses.deleteAllOfUser(userId);
+                    // 탈퇴 전에 읽은 행이 늦게 색인되는 경합을 막으려고 지운 지출마다 색인 반영 기록을 남긴다.
+                    searchSync.recordChanged(expenses.deleteAllOfUser(userId));
                     budgets.deleteAllOfUser(userId);
                     goals.deleteAllOfUser(userId);
                     users.deleteUser(userId);

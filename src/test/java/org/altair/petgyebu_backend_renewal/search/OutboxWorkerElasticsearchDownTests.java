@@ -11,11 +11,8 @@ import org.altair.petgyebu_backend_renewal.support.MutableClock;
 import org.altair.petgyebu_backend_renewal.support.TestAuthConfig;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.system.CapturedOutput;
-import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
@@ -26,9 +23,8 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
-// ES가 연결 불가일 때 행이 대기로 남고, 로그에 메모가 없고, 탈퇴가 막히지 않는지 확인한다.
+// ES가 연결 불가일 때(색인 확인 단계에서 실패) 행이 대기로 남고 탈퇴가 막히지 않는지 확인한다. apply 실패 경로는 OutboxWorkerApplyFailureTests.
 @Testcontainers
-@ExtendWith(OutputCaptureExtension.class)
 @SpringBootTest(properties = {"petgyebu.search.engine=elasticsearch", "spring.elasticsearch.uris=http://127.0.0.1:1",
         "petgyebu.search.outbox.poll-interval=1h"})
 @AutoConfigureMockMvc
@@ -52,22 +48,13 @@ class OutboxWorkerElasticsearchDownTests {
     }
 
     @Test
-    void failedApplyLeavesRowsPending() throws Exception {
+    void ensureIndexFailureLeavesRowsPending() throws Exception {
         create(accessToken("a"), "사료");
 
         assertThatThrownBy(worker::drainOnce).isInstanceOf(RuntimeException.class);
 
         assertThat(jdbc.queryForObject("SELECT count(*) FROM search_outbox WHERE processed_at IS NULL", Long.class))
                 .isEqualTo(1);
-    }
-
-    @Test
-    void failureLogDoesNotContainMemo(CapturedOutput out) throws Exception {
-        create(accessToken("a"), "비밀메모내용");
-
-        worker.tick();
-
-        assertThat(out.getAll()).contains("search outbox apply failed").doesNotContain("비밀메모내용");
     }
 
     @Test

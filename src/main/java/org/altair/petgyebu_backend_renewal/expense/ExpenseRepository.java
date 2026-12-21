@@ -50,10 +50,9 @@ public interface ExpenseRepository extends Repository<Expense, Long> {
     @Query("DELETE FROM expenses WHERE user_id = :userId AND id IN (:ids) RETURNING id")
     List<Long> deleteAllByIds(long userId, Collection<Long> ids);
 
-    // 탈퇴 전용. 사용자의 지출 전체를 지운다.
-    @Modifying
-    @Query("DELETE FROM expenses WHERE user_id = :userId")
-    int deleteAllOfUser(long userId);
+    // 탈퇴 전용. 사용자의 지출 전체를 지우고 지운 ID를 돌려준다(검색 색인 기록용).
+    @Query("DELETE FROM expenses WHERE user_id = :userId RETURNING id")
+    List<Long> deleteAllOfUser(long userId);
 
     // 사용자 [from, to)의 지출 건수. 월 지출 건수 상한 확인용(ix_expenses_user_date_id 사용).
     @Query("""

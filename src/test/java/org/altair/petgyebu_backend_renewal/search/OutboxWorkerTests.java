@@ -159,6 +159,40 @@ class OutboxWorkerTests {
         assertThat(count(b, "사료")).isEqualTo(1);
     }
 
+    @Test
+    void withdrawalRecordsOutboxRowsSoLateWorkerCannotResurrectDocuments() throws Exception {
+        String a = accessToken("a");
+        String b = accessToken("b");
+        long a1 = create(a, "사료 a1");
+        long a2 = create(a, "사료 a2");
+        create(b, "사료 b");
+        long userA = jdbc.queryForObject("SELECT id FROM users ORDER BY id LIMIT 1", Long.class);
+        // 탈퇴 전에 대기 행을 읽은 작업자를 흉내 낸다: 아직 색인되지 않은 채 탈퇴한다.
+        mvc.perform(delete("/api/v1/users/me").header("Authorization", "Bearer " + a))
+                .andExpect(status().is2xxSuccessful());
+        assertThat(jdbc.queryForList("SELECT expense_id FROM search_outbox ORDER BY id DESC LIMIT 2", Long.class))
+                .containsExactlyInAnyOrder(a1, a2);
+
+        sync();
+
+        assertThat(docsOf(userA)).isZero();
+        assertThat(count(b, "사료")).isEqualTo(1);
+    }
+
+    @Test
+    void workerHoldingTheAdvisoryLockBlocksOthers() throws Exception {
+        String a = accessToken("a");
+        create(a, "사료");
+        try (var lockHolder = jdbc.getDataSource().getConnection()) {
+            lockHolder.createStatement().execute("SELECT pg_advisory_lock(7302021001)");
+            assertThat(worker.drainOnce()).isZero();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM search_outbox WHERE processed_at IS NULL",
+                    Long.class)).isEqualTo(1);
+            lockHolder.createStatement().execute("SELECT pg_advisory_unlock(7302021001)");
+        }
+        assertThat(worker.drainOnce()).isEqualTo(1);
+    }
+
     private long docsOf(long userId) throws Exception {
         return client.count(c -> c.index(ExpenseIndex.ALIAS)
                 .query(q -> q.term(t -> t.field("user_id").value(userId)))).count();

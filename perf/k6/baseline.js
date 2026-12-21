@@ -1,7 +1,8 @@
 // 기준선 부하 측정. bootTestRun(가짜 로그인)과 perf/seed.sql로 채운 측정 전용 DB에서만 실행한다.
 // 사용: k6 run -e ENDPOINT=home -e TIER=normal perf/k6/baseline.js
-//   ENDPOINT: home | stats_current | stats_past | stats_mixed | list_first | list_next | create | mixed
+//   ENDPOINT: home | stats_current | stats_past | stats_mixed | list_first | list_next | create | search | mixed
 //   TIER: normal | mid | heavy | all (perf/seed.sql의 사용자 등급, all은 등급 무관)
+//   search: perf/search/queries.tsv에서 질의를 무작위로 고른다. -e Q_SET=common(뜻 정답이 있는 주제어) | rare(meaning_tag가 '-'인 부분 문자열·어미·주제 밖 단어)
 //   stats_mixed: 요청마다 로그인한 사용자 중 하나와 최근 MONTHS개월 중 하나를 무작위로 고른다
 import http from 'k6/http';
 import { check } from 'k6';
@@ -12,6 +13,9 @@ const ENDPOINT = __ENV.ENDPOINT || 'mixed';
 const TIER = __ENV.TIER || 'normal';
 const LOGIN_USERS = Number(__ENV.LOGIN_USERS || 50);
 const MONTHS = Number(__ENV.MONTHS || 12);
+const Q_SET = __ENV.Q_SET || 'common';
+const QUERIES = open('../search/queries.tsv').trim().split('\n').map((l) => l.split('\t'))
+  .filter(([, tag]) => (Q_SET === 'common') === (tag !== '-')).map(([q]) => q);
 
 export const options = {
   scenarios: {
@@ -34,7 +38,7 @@ export const options = {
   thresholds: {
     'http_req_duration{phase:measure}': ['p(99)>=0'],
     'http_req_failed{phase:measure}': ['rate>=0'],
-    ...Object.fromEntries(['home', 'stats_current', 'stats_past', 'stats_mixed', 'list_first', 'list_next', 'create']
+    ...Object.fromEntries(['home', 'stats_current', 'stats_past', 'stats_mixed', 'list_first', 'list_next', 'create', 'search']
       .map((n) => [`http_req_duration{phase:measure,name:${n}}`, ['p(99)>=0']])),
   },
 };
@@ -92,6 +96,7 @@ const actions = {
     const cursor = first.json('nextCursor');
     return cursor ? get(`/months/${d.past}/expenses?cursor=${encodeURIComponent(cursor)}`, t, 'list_next') : first;
   },
+  search: (d, t) => get(`/expenses/search?limit=20&q=${encodeURIComponent(pick(QUERIES))}`, t, 'search'),
   create: (d, t) => http.post(`${BASE_URL}/expenses`,
     JSON.stringify({ amount: 4500, expenseDate: d.today, category: 'CAFE', memo: 'perf' }),
     { headers: { Authorization: `Bearer ${t}`, 'Content-Type': 'application/json' }, tags: { name: 'create' } }),

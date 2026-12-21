@@ -11,6 +11,12 @@ DB 원본 조회로 구현한 홈·통계·목록·지출 생성 API의 기준�
 | `stats-cache-app.sh` | 통계 캐시를 켠 앱을 측정 DB·Redis 프록시에 붙여 실행 |
 | `stats-cache-evict-check.sh` | 지출 추가·삭제 뒤 캐시 키 삭제·재계산·값 복원 확인 |
 | `stats-cache-load.sh` | 캐시 버전 측정(매 실행 전 Redis 비움, hits/misses·DB·Redis 지연 기록) |
+| `seed-memos.sql` | `seed.sql` 뒤에 지출의 약 70%에 한국어 메모(주제 7개)를 덮어쓰고 `perf_memo_tag`(측정 DB 전용)에 주제를 남김. `search_outbox`도 비움 |
+| `search/queries.tsv` | 검색 질의 21개(`query<TAB>meaning_tag`, 뜻 정답이 없으면 `-`) |
+| `search-app.sh` | 메모 검색 실험 앱(postgres\|elasticsearch)을 측정 DB·ES 프록시에 붙여 실행. 통계 캐시는 끔, `PORT`로 포트 변경 |
+| `search-quality.sh` | 질의별 found/missed/wrong 표(뜻·글자 기준)를 md로 저장 |
+| `search-lag.sh` | 쓰기 → 검색에 보일 때까지의 색인 지연 p50·p95·max |
+| `search-outage.sh` | ES 중지 중 쓰기 → 재시작 뒤 따라잡는 시간, DB·ES 차이 건수 |
 | `results/` | 측정 결과 기록 |
 
 ## 절차
@@ -83,3 +89,26 @@ perf/latency.sh down          # 컨테이너·네트워크를 볼륨까지 지�
 Redis 등 통계 캐시 실험은 [2026-12-17 기준선](results/2026-12-17-stats-before-redis.md)의 "재현 방법"을 그대로 돌려 비교한다. `stats-run.sh`는 측정 전 `pg_stat_statements`를 `perf_stmt_before` 테이블에 복사하고 실행 뒤 calls 차이를 `<이름>.statements.txt`로 남긴다. `ENDPOINT=stats_mixed`는 요청마다 로그인한 사용자 중 하나와 최근 `MONTHS`(기본 12)개월 중 하나를 무작위로 고르고, `TIER=all`은 등급과 관계없이 사용자를 고른다.
 
 Redis 캐시 결과는 [2026-12-21](results/2026-12-21-stats-redis.md)이다. 캐시 실험은 실행마다 `redis-cli FLUSHALL`·`CONFIG RESETSTAT`으로 빈 캐시에서 시작한다. 캐시 미스 수는 Redis `keyspace_misses`가 아니라 통계 문장의 calls 차이로 센다. Hash 키가 있으면 없는 월(필드)을 조회해도 Redis는 hit로 센다.
+
+## 메모 검색 비교 (PostgreSQL pg_trgm vs Elasticsearch)
+
+`latency.sh up`은 메모 검색 실험용 ES(`docker/elasticsearch/Dockerfile`로 빌드한 nori 포함 이미지, 호스트 59200, toxiproxy 프록시 59201)도 띄운다. 힙 512MB, `xpack.security.enabled=false`, `discovery.type=single-node`, `action.auto_create_index=false`다. `set`은 pg·redis·es 세 프록시에 같은 지연을 걸고 `down`은 ES 컨테이너도 지운다. 통계 캐시(Redis)는 이 실험에서 끈 채로 둔다. 엔진마다 아래를 한 번씩 돌린다(`PETGYEBU_JWT_SECRET` 필요).
+
+```sh
+perf/latency.sh up
+perf/search-app.sh elasticsearch     # 터미널 하나를 차지한다. Flyway가 스키마를 만든다. postgres 모드는 인자만 바꾼다
+docker exec -i petgyebu-perf-pg psql -U perf -d perf -v users=200 -v months=12 -f - < perf/seed.sql
+docker exec -i petgyebu-perf-pg psql -U perf -d perf -f - < perf/seed-memos.sql
+# ES 모드는 시드 뒤에 앱을 껐다 켜서 재색인해야 한다(시작 때 전체 재색인). postgres 모드는 필요 없다.
+perf/search-quality.sh 100 /tmp/quality-es.md elasticsearch
+perf/search-lag.sh 50                # ES 모드 전용
+perf/search-outage.sh 100            # ES 모드 전용. PASS = 차이 0건·모든 응답 2xx
+k6 run -e ENDPOINT=search -e Q_SET=common -e TIER=normal perf/k6/baseline.js
+perf/latency.sh down
+```
+
+- 시드는 앱이 뜬 뒤(Flyway 적용 후) 넣는다. `seed-memos.sql`은 `seed.sql` 뒤에 실행한다(`seed.sql`을 다시 돌리면 메모도 다시 입힌다).
+- `search` 액션의 `Q_SET`: `common`은 뜻 정답이 있는 주제어, `rare`는 `meaning_tag`가 `-`인 부분 문자열·어미·주제 밖 단어다.
+- 다른 프로세스가 8090을 쓰고 있으면 앱과 스크립트에 `PORT=8091`을 같이 준다(k6는 `-e BASE_URL=http://localhost:8091/api/v1`).
+- `search-lag.sh`는 50ms 간격 조회와 `perl` 타이머를 쓰므로 값에 조회 시간이 포함된다. 기본 워커 폴링 주기는 1초다(`PETGYEBU_SEARCH_POLL_INTERVAL`).
+- `search-outage.sh`는 ES 컨테이너를 `docker stop`/`start`하고 사용자 한 명(`UID_`, 기본 100)의 DB·ES (id, memo)를 비교한다.

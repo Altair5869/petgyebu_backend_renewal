@@ -89,6 +89,11 @@ public class ApiException extends RuntimeException {
                 "지금은 사진을 읽을 수 없습니다.", null);
     }
 
+    // 검색 엔진(Elasticsearch)을 쓸 수 없다. 지출 쓰기에는 영향이 없다.
+    public static ApiException searchUnavailable() {
+        return new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "SEARCH_UNAVAILABLE", "검색을 잠시 사용할 수 없습니다.", null);
+    }
+
     public HttpStatus status() {
         return status;
     }

@@ -61,27 +61,16 @@
 
 ## 재현 방법
 
-기준선의 재현 방법 1~3단계와 같다. 다른 점은 다음과 같다.
-- 앱 실행에 `SPRING_DATA_REDIS_HOST=127.0.0.1 SPRING_DATA_REDIS_PORT=56379 PETGYEBU_STATS_CACHE_ENABLED=true`를 더한다.
-- 시드는 앱이 뜬 뒤(Flyway 적용 후) 넣는다.
-- 4단계의 `stats-run.sh` 호출마다 바로 앞에서 Redis를 비운다.
+이 결과를 만든 스크립트를 그대로 쓴다. 기준선과 다른 점은 앱에 Redis 설정을 더하는 것, 시드를 앱이 뜬 뒤 넣는 것, 매 실행 전에 Redis를 비우는 것이다.
 
 ```sh
-O=perf/results/<날짜>-stats-redis
-for r in 1 2 3; do
-  for ms in 0 1; do
-    perf/latency.sh set $ms
-    lbl=$([ $ms = 0 ] && echo 0ms || echo 2ms)
-    for s in "same -e ENDPOINT=stats_current -e TIER=heavy -e LOGIN_USERS=1" \
-             "mixed -e ENDPOINT=stats_mixed -e TIER=all -e LOGIN_USERS=200"; do
-      set -- $s; name=$1_${lbl}_r$r; shift
-      docker exec petgyebu-perf-redis redis-cli FLUSHALL
-      docker exec petgyebu-perf-redis redis-cli CONFIG RESETSTAT
-      perf/stats-run.sh $O/k6 $name "$@"
-      docker exec petgyebu-perf-redis redis-cli INFO stats | grep -E '^keyspace_(hits|misses)' > $O/redis/$name.txt
-    done
-  done
-done
+perf/latency.sh up
+perf/stats-cache-app.sh        # 다른 터미널. 캐시를 켠 앱(8090)
+docker exec -i petgyebu-perf-pg psql -U perf -d perf -v users=200 -v months=12 -f - < perf/seed.sql   # 앱이 뜬 뒤
+perf/latency.sh set 1
+perf/stats-cache-evict-check.sh                                   # 무효화 확인(지출 추가·삭제)
+perf/stats-cache-load.sh perf/results/<날짜>-stats-redis           # 3라운드 × (0, 2ms) × (same, mixed)
+perf/latency.sh down
 ```
 
 ## 확인하지 않은 것

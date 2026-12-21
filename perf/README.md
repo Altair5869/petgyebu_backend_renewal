@@ -8,6 +8,9 @@ DB 원본 조회로 구현한 홈·통계·목록·지출 생성 API의 기준�
 | `explain.sql` | Repository `@Query`와 같은 쿼리의 `EXPLAIN (ANALYZE, BUFFERS)` |
 | `k6/baseline.js` | 엔드포인트별·혼합 부하 측정(워밍업 10초 + 측정 30초, VU 20) |
 | `stats-run.sh` | k6 한 번과 그 전후 `pg_stat_statements` calls 차이를 함께 저장(요청당 DB 문장 수) |
+| `stats-cache-app.sh` | 통계 캐시를 켠 앱을 측정 DB·Redis 프록시에 붙여 실행 |
+| `stats-cache-evict-check.sh` | 지출 추가·삭제 뒤 캐시 키 삭제·재계산·값 복원 확인 |
+| `stats-cache-load.sh` | 캐시 버전 측정(매 실행 전 Redis 비움, hits/misses·DB·Redis 지연 기록) |
 | `results/` | 측정 결과 기록 |
 
 ## 절차

@@ -12,11 +12,21 @@ spring:
       # 접속 정보는 SPRING_DATA_REDIS_HOST·PORT 등 환경 변수로 넣는다.
       timeout: 200ms
       connect-timeout: 200ms
+  elasticsearch:
+    # 메모 검색 실험(petgyebu.search.engine=elasticsearch) 전용. ES가 멈춰도 요청이 오래 매달리지 않게 짧게 둔다.
+    connection-timeout: 500ms
+    socket-timeout: 2s
 
 petgyebu:
   stats-cache:
     # 실험 기능. 켜면 GET /months/{month}/stats 결과를 Redis에 10분 캐시하고 지출·예산 변경 시 지운다.
     enabled: ${PETGYEBU_STATS_CACHE_ENABLED:false}
+  search:
+    # 메모 검색 실험. postgres(기본, pg_trgm) 또는 elasticsearch(아웃박스로 색인).
+    engine: ${PETGYEBU_SEARCH_ENGINE:postgres}
+    outbox:
+      poll-interval: ${PETGYEBU_SEARCH_POLL_INTERVAL:1s}
+    reindex-on-start: ${PETGYEBU_SEARCH_REINDEX_ON_START:false}
   photo-scan:
     api-key: ${PETGYEBU_ANTHROPIC_API_KEY:}
     model: ${PETGYEBU_PHOTO_SCAN_MODEL:claude-haiku-5-5}

@@ -41,7 +41,14 @@ class FlywayBaselineSchemaTests {
                 """, String.class);
 
         assertThat(tables).containsExactlyInAnyOrder("users", "expenses", "monthly_budgets",
-                "category_goals", "photo_scan_usage");
+                "category_goals", "photo_scan_usage", "search_outbox");
+    }
+
+    @Test
+    void memoSearchExperimentObjectsExist() {
+        assertThat(jdbc.queryForList("SELECT extname FROM pg_extension", String.class)).contains("pg_trgm");
+        assertThat(jdbc.queryForList("SELECT indexname FROM pg_indexes WHERE schemaname = 'public'", String.class))
+                .contains("ix_expenses_memo_trgm", "ix_search_outbox_pending");
     }
 
     @Test

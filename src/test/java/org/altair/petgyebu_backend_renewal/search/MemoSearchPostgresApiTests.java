@@ -141,6 +141,23 @@ class MemoSearchPostgresApiTests {
     }
 
     @Test
+    void treatsSpecialCharactersLiterally() throws Exception {
+        String a = accessToken("a");
+        seed(1, "2026-10-02", 1000, "C:\\사료");
+        seed(1, "2026-10-03", 2000, "\"간식\"");
+        seed(1, "2026-10-04", 3000, "병원(정기)");
+        seed(1, "2026-10-05", 4000, "*표시");
+        seed(1, "2026-10-06", 5000, "평범한 메모");
+
+        for (String q : new String[] {"\\", "\"간식\"", "(", "*"}) {
+            search(a, "q", q)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.items.length()").value(1))
+                    .andExpect(jsonPath("$.totalCount").value(1));
+        }
+    }
+
+    @Test
     void searchPathDoesNotCollideWithExpenseById() throws Exception {
         String a = accessToken("a");
 

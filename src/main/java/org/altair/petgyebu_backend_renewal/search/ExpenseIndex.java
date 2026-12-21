@@ -57,6 +57,9 @@ public class ExpenseIndex {
     }
 
     public void apply(List<Expense> upserts, Collection<Long> deletes) throws IOException {
+        if (upserts.isEmpty() && deletes.isEmpty()) {
+            return; // ES는 빈 bulk 본문을 거절한다.
+        }
         BulkRequest.Builder bulk = new BulkRequest.Builder();
         for (Expense e : upserts) {
             if (e.memo() == null || e.memo().isBlank()) {
@@ -147,8 +150,8 @@ public class ExpenseIndex {
             return;
         }
         for (BulkResponseItem item : response.items()) {
-            boolean missingDelete = item.status() == 404 && "delete".equals(item.operationType().jsonValue());
-            if (item.error() != null && !missingDelete) {
+            // 문서가 없는 delete(not_found)는 error 없이 result만 NotFound다. error가 있으면 모두 실패다.
+            if (item.error() != null) {
                 throw new IllegalStateException("bulk 반영 실패: expenseId=" + item.id() + ", status=" + item.status());
             }
         }

@@ -1,6 +1,7 @@
 package org.altair.petgyebu_backend_renewal.search;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -162,6 +163,20 @@ class MemoSearchElasticsearchApiTests {
         index.refreshForTest();
 
         assertThat(client.exists(e -> e.index(ExpenseIndex.ALIAS).id("1")).value()).isFalse();
+    }
+
+    @Test
+    void deleteOfNeverIndexedIdAndEmptyApplySucceed() throws Exception {
+        index.apply(List.of(), List.of(999L));
+        index.apply(List.of(), List.of());
+    }
+
+    @Test
+    void failedBulkItemThrows() {
+        Expense e = expense(1, "2026-10-02", 1000, "사료");
+
+        assertThatThrownBy(() -> index.bulkIndex("Invalid_Index", List.of(e)))
+                .isInstanceOf(IllegalStateException.class);
     }
 
     private void index(long userId, String date, long amount, String memo) throws Exception {

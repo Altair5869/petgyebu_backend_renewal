@@ -1,0 +1,10 @@
+ calls_diff |                                                                                               query                                                                                                
+------------+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+      52598 | BEGIN
+      52448 | SELECT count(*) FROM expenses WHERE user_id = $1 AND expense_date >= $2 AND expense_date < $3
+      52448 | SELECT EXISTS (SELECT $3 FROM users WHERE id = $1 AND active_session_id = $2)
+      52448 | INSERT INTO "expenses" ("amount", "category", "created_at", "expense_date", "idempotency_key", "memo", "updated_at", "user_id") VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *
+        150 | UPDATE users SET active_session_id = $1, refresh_token_hash = $2, refresh_token_expires_at = $3 WHERE id = $4
+        150 | INSERT INTO users (provider, provider_user_id, last_login_time) VALUES ($1, $2, $3) ON CONFLICT (provider, provider_user_id) DO UPDATE SET last_login_time = EXCLUDED.last_login_time RETURNING id
+(6 rows)
+

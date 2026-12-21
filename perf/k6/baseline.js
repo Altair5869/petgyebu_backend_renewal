@@ -116,7 +116,8 @@ function pickMixed() {
 }
 
 export default function (data) {
-  const token = data.tokens[(__VU - 1) % data.tokens.length];
+  // TOKEN_PICK=random: 요청마다 사용자를 무작위로 고른다(create가 소수 사용자의 월 상한 1,000건에 닿지 않게)
+  const token = __ENV.TOKEN_PICK === 'random' ? pick(data.tokens) : data.tokens[(__VU - 1) % data.tokens.length];
   const name = ENDPOINT === 'mixed' ? pickMixed() : ENDPOINT;
   const res = actions[name](data, token);
   check(res, { 'status 2xx': (r) => r.status >= 200 && r.status < 300 });

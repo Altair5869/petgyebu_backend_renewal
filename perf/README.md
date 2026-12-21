@@ -16,6 +16,7 @@ DB 원본 조회로 구현한 홈·통계·목록·지출 생성 API의 기준�
 | `search-app.sh` | 메모 검색 실험 앱(postgres\|elasticsearch)을 측정 DB·ES 프록시에 붙여 실행. 통계 캐시는 끔, `PORT`로 포트 변경 |
 | `search-quality.sh` | 질의별 found/missed/wrong 표(뜻·글자 기준)를 md로 저장 |
 | `search-lag.sh` | 쓰기 → 검색에 보일 때까지의 색인 지연 p50·p95·max |
+| `search-load.sh` | 엔진 하나의 검색 속도(3라운드 × 지연 0·2ms × common·rare)·쓰기 비용(`create` 3회, 실행마다 만든 지출 삭제) 측정 |
 | `search-outage.sh` | ES 중지 중 쓰기 → 재시작 뒤 따라잡는 시간, DB·ES 차이 건수 |
 | `results/` | 측정 결과 기록 |
 
@@ -115,6 +116,7 @@ perf/latency.sh down
 
 - 시드는 앱이 뜬 뒤(Flyway 적용 후) 넣는다. `seed-memos.sql`은 `seed.sql` 뒤에 실행하며, 단독으로 다시 돌리면 이전 태그의 메모를 먼저 지우고 다시 입힌다. 시드 데이터를 바꾸면 두 엔진 모두 다시 측정한다.
 - `search-quality.sh`는 질의마다 받은 ID 수·고유 수를 API `totalCount`와 비교해 CHECK 열에 쓰고, FAIL이 있으면 비정상 종료한다.
+- k6 `TOKEN_PICK=random`은 요청마다 사용자를 무작위로 고른다. 기본(VU마다 토큰 고정)으로 `create`를 오래 돌리면 소수 사용자가 월 상한(1,000건)에 닿아 409를 잰다.
 - `search` 액션의 `Q_SET`: `common`은 뜻 정답이 있는 주제어, `rare`는 `meaning_tag`가 `-`인 부분 문자열·어미·주제 밖 단어다.
 - 다른 프로세스가 8090을 쓰고 있으면 앱과 스크립트에 `PORT=8091`을 같이 준다(k6는 `-e BASE_URL=http://localhost:8091/api/v1`).
 - 측정 중에는 ES 클라이언트의 `tracer` 로거를 TRACE로 켜지 않는다. 요청 본문(검색어 포함)을 로그에 남긴다.

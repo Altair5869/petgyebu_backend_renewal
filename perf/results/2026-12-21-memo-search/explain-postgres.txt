@@ -1,0 +1,244 @@
+=== uid 100, q '료' : 목록 첫 페이지(LIMIT 21)
+                                               QUERY PLAN                                               
+--------------------------------------------------------------------------------------------------------
+ Limit (actual time=0.059..0.711 rows=21 loops=1)
+   Buffers: shared hit=174
+   ->  Index Scan using ix_expenses_user_date_id on expenses (actual time=0.058..0.708 rows=21 loops=1)
+         Index Cond: (user_id = 100)
+         Filter: (memo ~~* '%료%'::text)
+         Rows Removed by Filter: 165
+         Buffers: shared hit=174
+ Planning:
+   Buffers: shared hit=182
+ Planning Time: 0.578 ms
+ Execution Time: 0.734 ms
+(11 rows)
+
+=== uid 100, q '료' : 합계
+                                               QUERY PLAN                                               
+--------------------------------------------------------------------------------------------------------
+ Aggregate (actual time=8.039..8.039 rows=1 loops=1)
+   Buffers: shared hit=1574
+   ->  Bitmap Heap Scan on expenses (actual time=5.777..8.005 rows=470 loops=1)
+         Recheck Cond: (user_id = 100)
+         Filter: (memo ~~* '%료%'::text)
+         Rows Removed by Filter: 3130
+         Heap Blocks: exact=1536
+         Buffers: shared hit=1574
+         ->  Bitmap Index Scan on ix_expenses_user_date_id (actual time=0.529..0.529 rows=3600 loops=1)
+               Index Cond: (user_id = 100)
+               Buffers: shared hit=38
+ Planning:
+   Buffers: shared hit=171
+ Planning Time: 0.958 ms
+ Execution Time: 8.087 ms
+(15 rows)
+
+=== uid 100, q '사료' : 목록 첫 페이지(LIMIT 21)
+                                               QUERY PLAN                                               
+--------------------------------------------------------------------------------------------------------
+ Limit (actual time=0.098..0.578 rows=21 loops=1)
+   Buffers: shared hit=222
+   ->  Index Scan using ix_expenses_user_date_id on expenses (actual time=0.097..0.575 rows=21 loops=1)
+         Index Cond: (user_id = 100)
+         Filter: (memo ~~* '%사료%'::text)
+         Rows Removed by Filter: 223
+         Buffers: shared hit=222
+ Planning:
+   Buffers: shared hit=182
+ Planning Time: 0.561 ms
+ Execution Time: 0.605 ms
+(11 rows)
+
+=== uid 100, q '사료' : 합계
+                                               QUERY PLAN                                               
+--------------------------------------------------------------------------------------------------------
+ Aggregate (actual time=11.290..11.291 rows=1 loops=1)
+   Buffers: shared hit=1574
+   ->  Bitmap Heap Scan on expenses (actual time=9.317..11.259 rows=372 loops=1)
+         Recheck Cond: (user_id = 100)
+         Filter: (memo ~~* '%사료%'::text)
+         Rows Removed by Filter: 3228
+         Heap Blocks: exact=1536
+         Buffers: shared hit=1574
+         ->  Bitmap Index Scan on ix_expenses_user_date_id (actual time=0.463..0.464 rows=3600 loops=1)
+               Index Cond: (user_id = 100)
+               Buffers: shared hit=38
+ Planning:
+   Buffers: shared hit=171
+ Planning Time: 1.256 ms
+ Execution Time: 11.354 ms
+(15 rows)
+
+=== uid 100, q '고양이사료' : 목록 첫 페이지(LIMIT 21)
+                                                     QUERY PLAN                                                     
+--------------------------------------------------------------------------------------------------------------------
+ Limit (actual time=0.621..0.624 rows=21 loops=1)
+   Buffers: shared hit=100
+   ->  Sort (actual time=0.620..0.622 rows=21 loops=1)
+         Sort Key: expense_date DESC, id DESC
+         Sort Method: top-N heapsort  Memory: 29kB
+         Buffers: shared hit=100
+         ->  Bitmap Heap Scan on expenses (actual time=0.522..0.591 rows=67 loops=1)
+               Recheck Cond: ((memo ~~* '%고양이사료%'::text) AND (user_id = 100))
+               Heap Blocks: exact=48
+               Buffers: shared hit=94
+               ->  BitmapAnd (actual time=0.507..0.508 rows=0 loops=1)
+                     Buffers: shared hit=46
+                     ->  Bitmap Index Scan on ix_expenses_memo_trgm (actual time=0.153..0.153 rows=1889 loops=1)
+                           Index Cond: (memo ~~* '%고양이사료%'::text)
+                           Buffers: shared hit=8
+                     ->  Bitmap Index Scan on ix_expenses_user_date_id (actual time=0.343..0.343 rows=3600 loops=1)
+                           Index Cond: (user_id = 100)
+                           Buffers: shared hit=38
+ Planning:
+   Buffers: shared hit=182
+ Planning Time: 0.512 ms
+ Execution Time: 0.685 ms
+(22 rows)
+
+=== uid 100, q '고양이사료' : 합계
+                                                  QUERY PLAN                                                  
+--------------------------------------------------------------------------------------------------------------
+ Aggregate (actual time=0.524..0.525 rows=1 loops=1)
+   Buffers: shared hit=94
+   ->  Bitmap Heap Scan on expenses (actual time=0.450..0.517 rows=67 loops=1)
+         Recheck Cond: ((memo ~~* '%고양이사료%'::text) AND (user_id = 100))
+         Heap Blocks: exact=48
+         Buffers: shared hit=94
+         ->  BitmapAnd (actual time=0.438..0.439 rows=0 loops=1)
+               Buffers: shared hit=46
+               ->  Bitmap Index Scan on ix_expenses_memo_trgm (actual time=0.133..0.133 rows=1889 loops=1)
+                     Index Cond: (memo ~~* '%고양이사료%'::text)
+                     Buffers: shared hit=8
+               ->  Bitmap Index Scan on ix_expenses_user_date_id (actual time=0.295..0.295 rows=3600 loops=1)
+                     Index Cond: (user_id = 100)
+                     Buffers: shared hit=38
+ Planning:
+   Buffers: shared hit=171
+ Planning Time: 0.572 ms
+ Execution Time: 0.576 ms
+(18 rows)
+
+=== uid 10, q '료' : 목록 첫 페이지(LIMIT 21)
+                                               QUERY PLAN                                               
+--------------------------------------------------------------------------------------------------------
+ Limit (actual time=0.148..0.616 rows=21 loops=1)
+   Buffers: shared hit=218
+   ->  Index Scan using ix_expenses_user_date_id on expenses (actual time=0.147..0.613 rows=21 loops=1)
+         Index Cond: (user_id = 10)
+         Filter: (memo ~~* '%료%'::text)
+         Rows Removed by Filter: 194
+         Buffers: shared hit=218
+ Planning:
+   Buffers: shared hit=182
+ Planning Time: 0.472 ms
+ Execution Time: 0.639 ms
+(11 rows)
+
+=== uid 10, q '료' : 합계
+                                              QUERY PLAN                                               
+-------------------------------------------------------------------------------------------------------
+ Aggregate (actual time=1.876..1.878 rows=1 loops=1)
+   Buffers: shared hit=344
+   ->  Bitmap Heap Scan on expenses (actual time=1.374..1.858 rows=43 loops=1)
+         Recheck Cond: (user_id = 10)
+         Filter: (memo ~~* '%료%'::text)
+         Rows Removed by Filter: 317
+         Heap Blocks: exact=333
+         Buffers: shared hit=344
+         ->  Bitmap Index Scan on ix_expenses_user_date_id (actual time=0.136..0.136 rows=360 loops=1)
+               Index Cond: (user_id = 10)
+               Buffers: shared hit=11
+ Planning:
+   Buffers: shared hit=171
+ Planning Time: 1.354 ms
+ Execution Time: 1.955 ms
+(15 rows)
+
+=== uid 10, q '사료' : 목록 첫 페이지(LIMIT 21)
+                                               QUERY PLAN                                               
+--------------------------------------------------------------------------------------------------------
+ Limit (actual time=0.164..0.595 rows=21 loops=1)
+   Buffers: shared hit=249
+   ->  Index Scan using ix_expenses_user_date_id on expenses (actual time=0.163..0.592 rows=21 loops=1)
+         Index Cond: (user_id = 10)
+         Filter: (memo ~~* '%사료%'::text)
+         Rows Removed by Filter: 224
+         Buffers: shared hit=249
+ Planning:
+   Buffers: shared hit=182
+ Planning Time: 0.699 ms
+ Execution Time: 0.642 ms
+(11 rows)
+
+=== uid 10, q '사료' : 합계
+                                              QUERY PLAN                                               
+-------------------------------------------------------------------------------------------------------
+ Aggregate (actual time=0.682..0.682 rows=1 loops=1)
+   Buffers: shared hit=344
+   ->  Bitmap Heap Scan on expenses (actual time=0.562..0.675 rows=34 loops=1)
+         Recheck Cond: (user_id = 10)
+         Filter: (memo ~~* '%사료%'::text)
+         Rows Removed by Filter: 326
+         Heap Blocks: exact=333
+         Buffers: shared hit=344
+         ->  Bitmap Index Scan on ix_expenses_user_date_id (actual time=0.070..0.070 rows=360 loops=1)
+               Index Cond: (user_id = 10)
+               Buffers: shared hit=11
+ Planning:
+   Buffers: shared hit=171
+ Planning Time: 0.669 ms
+ Execution Time: 0.720 ms
+(15 rows)
+
+=== uid 10, q '고양이사료' : 목록 첫 페이지(LIMIT 21)
+                                                    QUERY PLAN                                                     
+-------------------------------------------------------------------------------------------------------------------
+ Limit (actual time=0.270..0.271 rows=7 loops=1)
+   Buffers: shared hit=32
+   ->  Sort (actual time=0.269..0.270 rows=7 loops=1)
+         Sort Key: expense_date DESC, id DESC
+         Sort Method: quicksort  Memory: 25kB
+         Buffers: shared hit=32
+         ->  Bitmap Heap Scan on expenses (actual time=0.233..0.247 rows=7 loops=1)
+               Recheck Cond: ((user_id = 10) AND (memo ~~* '%고양이사료%'::text))
+               Heap Blocks: exact=7
+               Buffers: shared hit=26
+               ->  BitmapAnd (actual time=0.218..0.218 rows=0 loops=1)
+                     Buffers: shared hit=19
+                     ->  Bitmap Index Scan on ix_expenses_user_date_id (actual time=0.065..0.065 rows=360 loops=1)
+                           Index Cond: (user_id = 10)
+                           Buffers: shared hit=11
+                     ->  Bitmap Index Scan on ix_expenses_memo_trgm (actual time=0.142..0.142 rows=1889 loops=1)
+                           Index Cond: (memo ~~* '%고양이사료%'::text)
+                           Buffers: shared hit=8
+ Planning:
+   Buffers: shared hit=182
+ Planning Time: 0.520 ms
+ Execution Time: 0.317 ms
+(22 rows)
+
+=== uid 10, q '고양이사료' : 합계
+                                                 QUERY PLAN                                                  
+-------------------------------------------------------------------------------------------------------------
+ Aggregate (actual time=0.218..0.218 rows=1 loops=1)
+   Buffers: shared hit=26
+   ->  Bitmap Heap Scan on expenses (actual time=0.202..0.214 rows=7 loops=1)
+         Recheck Cond: ((user_id = 10) AND (memo ~~* '%고양이사료%'::text))
+         Heap Blocks: exact=7
+         Buffers: shared hit=26
+         ->  BitmapAnd (actual time=0.193..0.194 rows=0 loops=1)
+               Buffers: shared hit=19
+               ->  Bitmap Index Scan on ix_expenses_user_date_id (actual time=0.054..0.054 rows=360 loops=1)
+                     Index Cond: (user_id = 10)
+                     Buffers: shared hit=11
+               ->  Bitmap Index Scan on ix_expenses_memo_trgm (actual time=0.129..0.129 rows=1889 loops=1)
+                     Index Cond: (memo ~~* '%고양이사료%'::text)
+                     Buffers: shared hit=8
+ Planning:
+   Buffers: shared hit=171
+ Planning Time: 0.522 ms
+ Execution Time: 0.275 ms
+(18 rows)
+

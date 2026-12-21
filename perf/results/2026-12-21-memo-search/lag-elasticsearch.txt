@@ -1,0 +1,1 @@
+search lag (n=50, poll 50ms + 조회 시간 포함): p50=957ms p95=1048ms max=1053ms

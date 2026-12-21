@@ -16,7 +16,7 @@ DB 원본 조회로 구현한 홈·통계·목록·지출 생성 API의 기준�
 | `search-app.sh` | 메모 검색 실험 앱(postgres\|elasticsearch)을 측정 DB·ES 프록시에 붙여 실행. 통계 캐시는 끔, `PORT`로 포트 변경 |
 | `search-quality.sh` | 질의별 found/missed/wrong 표(뜻·글자 기준)를 md로 저장 |
 | `search-lag.sh` | 쓰기 → 검색에 보일 때까지의 색인 지연 p50·p95·max |
-| `search-load.sh` | 엔진 하나의 검색 속도(3라운드 × 지연 0·2ms × common·rare)·쓰기 비용(`create` 3회, 실행마다 만든 지출 삭제) 측정 |
+| `search-load.sh` | 엔진 하나의 검색 속도(3라운드 × 지연 0·2ms × common·rare)·쓰기 비용(`create` 3회, 실행마다 만든 지출·아웃박스 행 삭제. ES 문서는 남으므로 ES 모드는 다시 띄우면 재색인된다) 측정 |
 | `search-outage.sh` | ES 중지 중 쓰기 → 재시작 뒤 따라잡는 시간, DB·ES 차이 건수 |
 | `results/` | 측정 결과 기록 |
 

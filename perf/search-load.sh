@@ -40,12 +40,12 @@ case "$mode" in
     perf/latency.sh set 0 >/dev/null
     calibrate "${engine}_create"
     for r in 1 2 3; do
-      since=$(psql_perf -c 'select now()')
+      # 실행 전 최대 id 이후 행만 지운다(created_at은 앱 시계라 DB 시계와 어긋날 수 있다). k6가 실패하면 정리 없이 멈춘다
+      max_id=$(psql_perf -c 'select coalesce(max(id), 0) from expenses')
       # 150명에게 무작위로 나눠 한 사용자의 이번 달 건수가 상한(1,000)에 닿지 않게 한다(VU마다 토큰 고정이면 약 20명에 몰려 409를 잰다)
       perf/stats-run.sh "$O/k6" "${engine}_create_r$r" -e ENDPOINT=create -e TIER=normal -e LOGIN_USERS=150 -e TOKEN_PICK=random
       sleep 3  # ES 모드: 작업자가 남은 아웃박스 행을 처리할 시간
-      psql_perf -c "delete from search_outbox where expense_id in (select id from expenses where created_at >= '$since')" \
-        -c "delete from expenses where created_at >= '$since'"
+      psql_perf -c "delete from search_outbox where expense_id > $max_id" -c "delete from expenses where id > $max_id"
     done
     ;;
   *) echo "mode: search|create" >&2; exit 2 ;;

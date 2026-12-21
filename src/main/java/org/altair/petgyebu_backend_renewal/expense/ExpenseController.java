@@ -23,9 +23,9 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1")
 public class ExpenseController {
 
-    record ExpenseResponse(long id, long amount, LocalDate expenseDate, Category category, String memo) {
+    public record ExpenseResponse(long id, long amount, LocalDate expenseDate, Category category, String memo) {
 
-        static ExpenseResponse of(Expense e) {
+        public static ExpenseResponse of(Expense e) {
             return new ExpenseResponse(e.id(), e.amount(), e.expenseDate(), e.category(), e.memo());
         }
     }

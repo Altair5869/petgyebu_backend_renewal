@@ -111,4 +111,31 @@ public interface ExpenseRepository extends Repository<Expense, Long> {
             """)
     List<Expense> findPageAfterInCategory(long userId, LocalDate from, LocalDate to, String category,
             LocalDate cursorDate, long cursorId, int limit);
+
+    // 메모 검색(PostgreSQL 엔진). pattern은 MemoSearchQuery.likePattern()이 이스케이프한 값이다.
+    @Query("""
+            SELECT * FROM expenses
+            WHERE user_id = :userId AND memo ILIKE :pattern ESCAPE '\\'
+            ORDER BY expense_date DESC, id DESC
+            LIMIT :limit
+            """)
+    List<Expense> findMemoMatches(long userId, String pattern, int limit);
+
+    @Query("""
+            SELECT * FROM expenses
+            WHERE user_id = :userId AND memo ILIKE :pattern ESCAPE '\\'
+              AND (expense_date, id) < (:cursorDate, :cursorId)
+            ORDER BY expense_date DESC, id DESC
+            LIMIT :limit
+            """)
+    List<Expense> findMemoMatchesAfter(long userId, String pattern, LocalDate cursorDate, long cursorId, int limit);
+
+    @Query("""
+            SELECT count(*) AS count, COALESCE(sum(amount), 0) AS amount FROM expenses
+            WHERE user_id = :userId AND memo ILIKE :pattern ESCAPE '\\'
+            """)
+    MemoTotals memoMatchTotals(long userId, String pattern);
+
+    record MemoTotals(long count, long amount) {
+    }
 }

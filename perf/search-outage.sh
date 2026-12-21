@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ES 장애 시나리오: ES를 멈추고 쓰기 N건(생성 N, 수정 N/4, 삭제 N/4)을 보낸 뒤 다시 켜서 따라잡는 시간과 DB·ES 차이를 잰다.
-# 전제: 측정 환경과 앱(8090, ES 모드)이 떠 있고 시드·재색인 완료. 이 스크립트가 만든 지출은 남는다(삭제분 제외).
+# 전제: 측정 환경과 앱(8090, ES 모드)이 떠 있고 시드·재색인 완료. 끝에서 만든 지출을 API로 지운다.
 # 사용: perf/search-outage.sh [N=100]   (UID_=100 환경 변수로 사용자 변경)
 set -euo pipefail
 N=${1:-100}; UID_=${UID_:-100}
@@ -52,4 +52,11 @@ curl -sf "$ESD/expenses/_search" -H 'Content-Type: application/json' \
   jq -r '.hits.hits[]._source | select(.memo != null) | [.id, .memo] | @tsv' | sort -n > "$tmp/es"
 diffs=$(diff "$tmp/db" "$tmp/es" | grep -c '^[<>]' || true)
 echo "  DB $(wc -l < "$tmp/db" | tr -d ' ')건, ES $(wc -l < "$tmp/es" | tr -d ' ')건, 차이 ${diffs}건"
+
+# 만든 지출 중 남은 것을 API로 지운다(DB·ES 모두 줄어든다). 생성분 중 삭제하지 않은 것은 ids[0..Q-1]과 ids[2Q..N-1]
+for i in "${!ids[@]}"; do
+  [ "$i" -ge "$Q" ] && [ "$i" -lt $((2 * Q)) ] && continue
+  curl -s -o /dev/null -X DELETE "$BASE/expenses/${ids[$i]}" "${H[@]}"
+done
+echo "  만든 지출 정리 완료"
 [ "$diffs" = 0 ] && [ "$bad" = 0 ] && echo "PASS" || { echo "FAIL"; exit 1; }

@@ -10,6 +10,8 @@ export JAVA_TOOL_OPTIONS=-Xmx512m
 export SPRING_DATASOURCE_URL=jdbc:postgresql://127.0.0.1:55433/perf
 export SPRING_DATASOURCE_USERNAME=perf SPRING_DATASOURCE_PASSWORD=perf
 export SPRING_ELASTICSEARCH_URIS=http://127.0.0.1:59201
+# 통계 캐시(Redis)는 이 실험에서 항상 끈다. 호출한 셸에 값이 있어도 무시한다.
+unset PETGYEBU_STATS_CACHE_ENABLED
 export PETGYEBU_SEARCH_ENGINE="$engine"
 [ "$engine" = elasticsearch ] && export PETGYEBU_SEARCH_REINDEX_ON_START=true
 export SPRING_DOCKER_COMPOSE_ENABLED=false SERVER_PORT="${PORT:-8090}"

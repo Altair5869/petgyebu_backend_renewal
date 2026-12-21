@@ -20,6 +20,13 @@ INSERT INTO perf_memo_topic VALUES
 CREATE TEMP TABLE perf_topic_ord AS
 SELECT row_number() OVER (ORDER BY tag) - 1 AS n, tag, exprs FROM perf_memo_topic;
 
+-- seed.sql 없이 다시 돌려도 이전 태그의 메모가 남지 않게 먼저 지운다.
+DO $$ BEGIN
+  IF to_regclass('perf_memo_tag') IS NOT NULL THEN
+    UPDATE expenses SET memo = NULL WHERE id IN (SELECT expense_id FROM perf_memo_tag);
+  END IF;
+END $$;
+
 DROP TABLE IF EXISTS perf_memo_tag;
 CREATE TABLE perf_memo_tag (expense_id bigint PRIMARY KEY, tag text NOT NULL);
 

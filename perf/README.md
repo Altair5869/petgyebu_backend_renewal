@@ -92,14 +92,20 @@ Redis 캐시 결과는 [2026-12-21](results/2026-12-21-stats-redis.md)이다. �
 
 ## 메모 검색 비교 (PostgreSQL pg_trgm vs Elasticsearch)
 
-`latency.sh up`은 메모 검색 실험용 ES(`docker/elasticsearch/Dockerfile`로 빌드한 nori 포함 이미지, 호스트 59200, toxiproxy 프록시 59201)도 띄운다. 힙 512MB, `xpack.security.enabled=false`, `discovery.type=single-node`, `action.auto_create_index=false`다. `set`은 pg·redis·es 세 프록시에 같은 지연을 걸고 `down`은 ES 컨테이너도 지운다. 통계 캐시(Redis)는 이 실험에서 끈 채로 둔다. 엔진마다 아래를 한 번씩 돌린다(`PETGYEBU_JWT_SECRET` 필요).
+`latency.sh up`은 메모 검색 실험용 ES(`docker/elasticsearch/Dockerfile`로 빌드한 nori 포함 이미지, 호스트 59200, toxiproxy 프록시 59201)도 띄운다. 힙 512MB, `xpack.security.enabled=false`, `discovery.type=single-node`, `action.auto_create_index=false`다. `set`은 pg·redis·es 세 프록시에 같은 지연을 걸고 `down`은 ES 컨테이너도 지운다. 통계 캐시(Redis)는 이 실험에서 끈 채로 둔다. **시드는 한 번만 넣고** 엔진은 앱만 재시작해 바꾼다(R10). 그래야 두 엔진이 같은 데이터로 측정된다(`PETGYEBU_JWT_SECRET` 필요).
 
 ```sh
 perf/latency.sh up
-perf/search-app.sh elasticsearch     # 터미널 하나를 차지한다. Flyway가 스키마를 만든다. postgres 모드는 인자만 바꾼다
+perf/search-app.sh postgres          # 터미널 하나를 차지한다. Flyway가 스키마를 만든다. 시드를 넣은 뒤 끈다
 docker exec -i petgyebu-perf-pg psql -U perf -d perf -v users=200 -v months=12 -f - < perf/seed.sql
 docker exec -i petgyebu-perf-pg psql -U perf -d perf -f - < perf/seed-memos.sql
-# ES 모드는 시드 뒤에 앱을 껐다 켜서 재색인해야 한다(시작 때 전체 재색인). postgres 모드는 필요 없다.
+
+# 엔진별 측정(앱만 바꿔 띄운다). 아래 세 줄은 postgres 모드 예. ES 모드는 perf/search-app.sh elasticsearch로 띄우면
+# 시작 때 전체 재색인하므로 시드 뒤에 반드시 한 번 껐다 켠다.
+perf/search-quality.sh 100 /tmp/quality-pg.md postgres
+k6 run -e ENDPOINT=search -e Q_SET=common -e TIER=normal perf/k6/baseline.js
+
+# ES 모드로 앱 재시작 후
 perf/search-quality.sh 100 /tmp/quality-es.md elasticsearch
 perf/search-lag.sh 50                # ES 모드 전용
 perf/search-outage.sh 100            # ES 모드 전용. PASS = 차이 0건·모든 응답 2xx
@@ -107,7 +113,8 @@ k6 run -e ENDPOINT=search -e Q_SET=common -e TIER=normal perf/k6/baseline.js
 perf/latency.sh down
 ```
 
-- 시드는 앱이 뜬 뒤(Flyway 적용 후) 넣는다. `seed-memos.sql`은 `seed.sql` 뒤에 실행한다(`seed.sql`을 다시 돌리면 메모도 다시 입힌다).
+- 시드는 앱이 뜬 뒤(Flyway 적용 후) 넣는다. `seed-memos.sql`은 `seed.sql` 뒤에 실행하며, 단독으로 다시 돌리면 이전 태그의 메모를 먼저 지우고 다시 입힌다. 시드 데이터를 바꾸면 두 엔진 모두 다시 측정한다.
+- `search-quality.sh`는 질의마다 받은 ID 수·고유 수를 API `totalCount`와 비교해 CHECK 열에 쓰고, FAIL이 있으면 비정상 종료한다.
 - `search` 액션의 `Q_SET`: `common`은 뜻 정답이 있는 주제어, `rare`는 `meaning_tag`가 `-`인 부분 문자열·어미·주제 밖 단어다.
 - 다른 프로세스가 8090을 쓰고 있으면 앱과 스크립트에 `PORT=8091`을 같이 준다(k6는 `-e BASE_URL=http://localhost:8091/api/v1`).
 - `search-lag.sh`는 50ms 간격 조회와 `perl` 타이머를 쓰므로 값에 조회 시간이 포함된다. 기본 워커 폴링 주기는 1초다(`PETGYEBU_SEARCH_POLL_INTERVAL`).

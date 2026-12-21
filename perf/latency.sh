@@ -42,7 +42,8 @@ case "${1:-}" in
       -p 127.0.0.1:55433:55433 -p 127.0.0.1:56379:56379 -p 127.0.0.1:59201:59201 -p 127.0.0.1:8474:8474 "$TOXIPROXY_IMAGE" >/dev/null
     until docker exec "$PG" pg_isready -U perf -d perf -q; do sleep 1; done
     until curl -sf "$API/version" >/dev/null; do sleep 1; done
-    until curl -sf 127.0.0.1:59200/_cluster/health >/dev/null; do sleep 2; done
+    for _ in $(seq 1 60); do curl -sf 127.0.0.1:59200/_cluster/health >/dev/null && break; sleep 2; done
+    curl -sf 127.0.0.1:59200/_cluster/health >/dev/null || { echo "ES가 120초 안에 뜨지 않음. docker logs $ES 확인 후 down" >&2; exit 1; }
     curl -sf -X POST "$API/proxies" \
       -d "{\"name\":\"pg\",\"listen\":\"0.0.0.0:55433\",\"upstream\":\"$PG:5432\"}" >/dev/null
     curl -sf -X POST "$API/proxies" \

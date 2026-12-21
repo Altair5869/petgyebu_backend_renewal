@@ -20,6 +20,10 @@ public interface ExpenseRepository extends Repository<Expense, Long> {
     @Query("SELECT * FROM expenses WHERE id IN (:ids)")
     List<Expense> findAllById(Collection<Long> ids);
 
+    // 전체 재색인 전용. 모든 사용자의 메모 있는 지출을 id 순으로 afterId 다음부터 읽는다.
+    @Query("SELECT * FROM expenses WHERE memo IS NOT NULL AND id > :afterId ORDER BY id LIMIT :limit")
+    List<Expense> findWithMemoAfterId(long afterId, int limit);
+
     Optional<Expense> findByUserIdAndIdempotencyKey(long userId, UUID idempotencyKey);
 
     // 묶음 생성의 재요청 판정용. 항목 키 목록으로 한 번에 읽는다(user_id + idempotency_key 유니크 인덱스).

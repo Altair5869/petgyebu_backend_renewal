@@ -28,7 +28,7 @@ public class OutboxWorker {
 
     private static final Logger log = LoggerFactory.getLogger(OutboxWorker.class);
     // 클러스터 전체에서 작업자를 하나로 만든다. SKIP LOCKED만으로는 같은 지출의 서로 다른 행을 두 작업자가 나눠 잡아 옛 메모가 늦게 덮을 수 있다.
-    private static final long WORKER_LOCK = 7_302_021_001L;
+    static final long WORKER_LOCK = 7_302_021_001L;
 
     private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;

@@ -6,6 +6,7 @@ import java.time.Clock;
 import java.time.YearMonth;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Optional;
 import org.altair.petgyebu_backend_renewal.budget.BudgetUsage;
 import org.altair.petgyebu_backend_renewal.budget.MonthlyBudgetRepository;
 import org.altair.petgyebu_backend_renewal.common.Months;
@@ -39,16 +40,22 @@ public class StatsService {
     private final MonthlyBudgetRepository budgets;
     private final ExpenseRepository expenses;
     private final Clock clock;
+    private final StatsCache cache;
 
-    public StatsService(MonthlyBudgetRepository budgets, ExpenseRepository expenses, Clock clock) {
+    public StatsService(MonthlyBudgetRepository budgets, ExpenseRepository expenses, Clock clock, StatsCache cache) {
         this.budgets = budgets;
         this.expenses = expenses;
         this.clock = clock;
+        this.cache = cache;
     }
 
     // 지출 행을 한 번만 조회해 합계와 카테고리를 함께 계산한다(카테고리 합 = 월 합계).
     public Stats stats(long userId, String monthText) {
         YearMonth month = Months.parsePastOrCurrent(monthText, clock);
+        Optional<Stats> cached = cache.get(userId, month);
+        if (cached.isPresent()) {
+            return cached.get();
+        }
         Months.Range range = Months.range(month);
         MonthlySpending spending = MonthlySpending.of(expenses.findAmounts(userId, range.from(), range.to()));
         long spent = spending.total();
@@ -57,7 +64,9 @@ public class StatsService {
                 .map(t -> new CategoryStat(t.category(), t.spentAmount(), t.expenseCount(), share(t.spentAmount(), spent)))
                 .toList();
         BudgetUsage usage = budgets.find(userId, range.from()).map(b -> new BudgetUsage(b.amount(), spent)).orElse(null);
-        return new Stats(month, spent, spending.count(), usage, categories);
+        Stats stats = new Stats(month, spent, spending.count(), usage, categories);
+        cache.put(userId, stats);
+        return stats;
     }
 
     // 지출이 있는 날만 날짜 오름차순으로 돌려준다. 달력 합 = 월 stats 합이다.

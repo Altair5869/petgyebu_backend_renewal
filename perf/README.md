@@ -48,10 +48,10 @@ docker rm -f -v petgyebu-perf-pg
 
 ## DB 왕복 지연 주입
 
-출시 환경(Cloud Run → DB)처럼 요청마다 DB까지 네트워크 왕복이 있는 상황은 `perf/latency.sh`로 흉내 낸다. 측정 DB(`pg_stat_statements` 포함) 앞에 toxiproxy(`ghcr.io/shopify/toxiproxy:2.12.0`)를 두고 앱을 프록시 포트로 연결한다. 이 스크립트가 위 절차 1번 대신 DB를 띄운다.
+출시 환경(Cloud Run → DB)처럼 요청마다 DB까지 네트워크 왕복이 있는 상황은 `perf/latency.sh`로 흉내 낸다. 측정 DB(`pg_stat_statements` 포함)와 통계 캐시 실험용 Redis(`redis:7-alpine`) 앞에 toxiproxy(`ghcr.io/shopify/toxiproxy:2.12.0`)를 두고 앱을 프록시 포트로 연결한다. `set`은 두 프록시에 같은 지연을 건다. 이 스크립트가 위 절차 1번 대신 DB를 띄운다.
 
 ```sh
-perf/latency.sh up            # DB 127.0.0.1:55432, 프록시 127.0.0.1:55433
+perf/latency.sh up            # DB 127.0.0.1:55432(프록시 55433), Redis 127.0.0.1:56380(프록시 56379)
 perf/latency.sh set 1         # toxic 지연(ms). 0이면 제거
 
 # 실제 증가분 확인(로컬 psql이 없어도 된다). 매 측정 세션 시작 때 한 번 한다.
@@ -64,8 +64,9 @@ SPRING_DATASOURCE_URL=jdbc:postgresql://127.0.0.1:55433/perf \
 SPRING_DATASOURCE_USERNAME=perf SPRING_DATASOURCE_PASSWORD=perf \
 SPRING_DOCKER_COMPOSE_ENABLED=false SERVER_PORT=8090 \
 ./gradlew bootTestRun --no-daemon
+# 통계 캐시 실험은 위 환경 변수에 SPRING_DATA_REDIS_HOST=127.0.0.1 SPRING_DATA_REDIS_PORT=56379 PETGYEBU_STATS_CACHE_ENABLED=true를 더한다.
 
-# 시드는 DB 컨테이너에 직접 넣는다.
+# 시드는 앱이 뜬 뒤(Flyway 적용 후) DB 컨테이너에 직접 넣는다.
 docker exec -i petgyebu-perf-pg psql -U perf -d perf -v users=200 -v months=12 -f - < perf/seed.sql
 
 perf/latency.sh down          # 컨테이너·네트워크를 볼륨까지 지운다
@@ -77,3 +78,5 @@ perf/latency.sh down          # 컨테이너·네트워크를 볼륨까지 지�
 ## 월별 통계 캐시 비교
 
 Redis 등 통계 캐시 실험은 [2026-12-17 기준선](results/2026-12-17-stats-before-redis.md)의 "재현 방법"을 그대로 돌려 비교한다. `stats-run.sh`는 측정 전 `pg_stat_statements`를 `perf_stmt_before` 테이블에 복사하고 실행 뒤 calls 차이를 `<이름>.statements.txt`로 남긴다. `ENDPOINT=stats_mixed`는 요청마다 로그인한 사용자 중 하나와 최근 `MONTHS`(기본 12)개월 중 하나를 무작위로 고르고, `TIER=all`은 등급과 관계없이 사용자를 고른다.
+
+Redis 캐시 결과는 [2026-12-21](results/2026-12-21-stats-redis.md)이다. 캐시 실험은 실행마다 `redis-cli FLUSHALL`·`CONFIG RESETSTAT`으로 빈 캐시에서 시작한다. 캐시 미스 수는 Redis `keyspace_misses`가 아니라 통계 문장의 calls 차이로 센다. Hash 키가 있으면 없는 월(필드)을 조회해도 Redis는 hit로 센다.

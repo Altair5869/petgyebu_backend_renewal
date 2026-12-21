@@ -7,6 +7,7 @@ import java.util.Optional;
 import org.altair.petgyebu_backend_renewal.common.ApiException;
 import org.altair.petgyebu_backend_renewal.common.DbErrors;
 import org.altair.petgyebu_backend_renewal.common.Months;
+import org.altair.petgyebu_backend_renewal.stats.StatsCache;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 
@@ -15,10 +16,12 @@ public class BudgetService {
 
     private final MonthlyBudgetRepository budgets;
     private final Clock clock;
+    private final StatsCache statsCache;
 
-    public BudgetService(MonthlyBudgetRepository budgets, Clock clock) {
+    public BudgetService(MonthlyBudgetRepository budgets, Clock clock, StatsCache statsCache) {
         this.budgets = budgets;
         this.clock = clock;
+        this.statsCache = statsCache;
     }
 
     public Optional<MonthlyBudget> get(long userId, String monthText) {
@@ -30,7 +33,9 @@ public class BudgetService {
     public MonthlyBudget put(long userId, String monthText, BudgetRequest request) {
         YearMonth month = Months.parsePastOrCurrent(monthText, clock);
         try {
-            return budgets.upsert(userId, month.atDay(1), request.amount(), OffsetDateTime.now(clock));
+            MonthlyBudget saved = budgets.upsert(userId, month.atDay(1), request.amount(), OffsetDateTime.now(clock));
+            statsCache.evict(userId);
+            return saved;
         } catch (DataIntegrityViolationException e) {
             // 인증 직후 동시 탈퇴로 사용자 행이 사라졌다면 /users/me와 같이 401로 응답한다.
             if (DbErrors.isForeignKeyViolation(e)) {
